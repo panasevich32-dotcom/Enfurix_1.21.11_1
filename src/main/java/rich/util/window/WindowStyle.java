@@ -5,6 +5,8 @@ import com.sun.jna.*;
 import com.sun.jna.platform.win32.WinDef.*;
 import com.sun.jna.platform.win32.WinNT.HRESULT;
 import com.sun.jna.win32.*;
+import java.util.HashMap;
+import java.util.Map;
 
 /**
  *  © 2025 Copyright Rich Client 2.0
@@ -13,10 +15,14 @@ import com.sun.jna.win32.*;
 
 public class WindowStyle {
 
+    private static final NativeLibrary DWMAPI = NativeLibrary.getInstance("dwmapi");
+    
     public interface DwmApi extends StdCallLibrary {
-        DwmApi INSTANCE = Native.load("dwmapi", DwmApi.class);
         HRESULT DwmSetWindowAttribute(HWND hwnd, int dwAttribute, Pointer pvAttribute, int cbAttribute);
     }
+    
+    @SuppressWarnings("unchecked")
+    private static final DwmApi INSTANCE = (DwmApi) Native.loadLibrary("dwmapi", DwmApi.class);
 
     public static void setDarkMode(long windowHandle) {
         long hwnd = GLFWNativeWin32.glfwGetWin32Window(windowHandle);
@@ -24,6 +30,6 @@ public class WindowStyle {
         int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
         Memory darkModeEnabled = new Memory(4);
         darkModeEnabled.setInt(0, 1);
-        DwmApi.INSTANCE.DwmSetWindowAttribute(hwndJna, DWMWA_USE_IMMERSIVE_DARK_MODE, darkModeEnabled, 4);
+        INSTANCE.DwmSetWindowAttribute(hwndJna, DWMWA_USE_IMMERSIVE_DARK_MODE, darkModeEnabled, 4);
     }
 }

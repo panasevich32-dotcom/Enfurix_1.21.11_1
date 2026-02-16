@@ -26,6 +26,7 @@ import rich.events.impl.HotBarUpdateEvent;
 import rich.events.impl.SetScreenEvent;
 import rich.modules.impl.combat.NoInteract;
 import rich.modules.impl.render.Hud;
+import rich.screens.SplashScreen;
 import rich.screens.clickgui.ClickGui;
 import rich.screens.menu.MainMenuScreen;
 import rich.util.config.ConfigSystem;
@@ -54,6 +55,7 @@ public abstract class MinecraftClientMixin {
     public ClientWorld world;
 
     private static boolean fontsInitialized = false;
+    private static boolean splashShown = false;
 
     @Shadow
     @Mutable
@@ -67,6 +69,8 @@ public abstract class MinecraftClientMixin {
     private void onInit(CallbackInfo ci) {
         new Initialization().init();
         SessionChanger.setSessionSetter(this::setSession);
+        // Auto fullscreen on launch
+        MinecraftClient.getInstance().getWindow().toggleFullscreen();
     }
 
     @Inject(method = "stop", at = @At("HEAD"))
@@ -94,7 +98,12 @@ public abstract class MinecraftClientMixin {
     private void redirectTitleScreen(Screen screen, CallbackInfo ci) {
         if (screen instanceof TitleScreen && !(screen instanceof MainMenuScreen)) {
             ci.cancel();
-            ((MinecraftClient)(Object)this).setScreen(new MainMenuScreen());
+            if (!splashShown) {
+                splashShown = true;
+                ((MinecraftClient)(Object)this).setScreen(new SplashScreen());
+            } else {
+                ((MinecraftClient)(Object)this).setScreen(new MainMenuScreen());
+            }
         }
     }
 
@@ -148,7 +157,7 @@ public abstract class MinecraftClientMixin {
         UserProfile userProfile = UserProfile.getInstance();
         String username = userProfile.profile("username");
         String role = userProfile.profile("role");
-        cir.setReturnValue(String.format("Rich Modern (%s - %s)", role, username));
+        cir.setReturnValue(String.format("Enfurix Client"));
     }
 
     @Inject(method = "handleInputEvents", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/network/ClientPlayerEntity;getInventory()Lnet/minecraft/entity/player/PlayerInventory;"), cancellable = true)

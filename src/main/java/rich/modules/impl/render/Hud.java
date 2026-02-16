@@ -20,18 +20,13 @@ public class Hud extends ModuleStructure {
                     "Staff",
                     "test",
                     "TargetHud",
-//                    "CoolDowns",
-//                    "Inventory",
                     "Info",
                     "Notifications")
-
             .selected("Watermark",
                     "HotKeys",
                     "Potions",
                     "Staff",
                     "TargetHud",
-//                    "CoolDowns",
-//                    "Inventory",
                     "Info",
                     "Notifications");
 
@@ -46,5 +41,13 @@ public class Hud extends ModuleStructure {
     public Hud() {
         super("Hud", ModuleCategory.RENDER);
         settings(interfaceSettings, showBps, showTps);
+    }
+
+    public float getGlobalOpacity() {
+        return 1.0f;
+    }
+
+    public float getGlobalBlur() {
+        return 12f;
     }
 }

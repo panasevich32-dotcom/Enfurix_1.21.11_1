@@ -12,21 +12,12 @@ public class Loading {
 
     private static Loading instance;
 
-    private static final int TEXT_COLOR_BRIGHT = 0xFFFFFFFF;
+    private static final int TEXT_COLOR_WHITE = 0xFFFFFFFF;
+    private static final int TEXT_COLOR_PURPLE = 0xFF9932CC; 
     private static final float FIXED_GUI_SCALE = 2.0f;
 
-    private static final String[] LOADING_TEXTS = {
-            "Loading",
-            "Preparing",
-            "Initializing",
-            "Almost ready"
-    };
-
-    private static final long TEXT_DISPLAY_DURATION = 2200L;
-    private static final long LAST_TEXT_DISPLAY_DURATION = 2500L;
-    private static final long TEXT_TRANSITION_DURATION = 400L;
-
-    private static final float ZOOM_LEVEL = 1.08f;
+    private static final float TYPING_SPEED = 0.072f; // ~8 seconds for 11 chars
+    private static final long MIN_DISPLAY_TIME = 8000L; // Total duration 8 seconds
 
     private float animatedProgress = 0f;
     private float targetProgress = 0f;
@@ -35,16 +26,6 @@ public class Loading {
     private long startTime = 0L;
     private boolean initialized = false;
 
-    private int currentTextIndex = 0;
-    private float currentTextOffsetY = 0f;
-    private float currentTextAlpha = 1f;
-    private float newTextOffsetY = -12f;
-    private float newTextAlpha = 0f;
-    private long lastTextChangeTime = 0L;
-    private boolean isTransitioning = false;
-    private long transitionStartTime = 0L;
-
-    private float backgroundAlpha = 0f;
     private float contentAlpha = 0f;
     private boolean isFadingOut = false;
     private boolean readyToClose = false;
@@ -53,10 +34,13 @@ public class Loading {
     private boolean allTextsShown = false;
     private long lastTextShownTime = 0L;
 
+    private final String part1 = "Enfurix";
+    private final String part2 = "DLC";
+    private final String fullText = part1 + part2;
+
     public Loading() {
         instance = this;
         this.startTime = Util.getMeasuringTimeMs();
-        this.lastTextChangeTime = this.startTime;
     }
 
     public static Loading getInstance() {
@@ -81,9 +65,20 @@ public class Loading {
     public void render(int width, int height, float opacity) {
         long currentTime = Util.getMeasuringTimeMs();
 
+        // Auto fullscreen and hide cursor on first render
+        if (!initialized && MinecraftClient.getInstance() != null && MinecraftClient.getInstance().getWindow() != null) {
+            if (!MinecraftClient.getInstance().getWindow().isFullscreen()) {
+                MinecraftClient.getInstance().getWindow().toggleFullscreen();
+            }
+            // Hide cursor completely
+            org.lwjgl.glfw.GLFW.glfwSetInputMode(MinecraftClient.getInstance().getWindow().getHandle(), org.lwjgl.glfw.GLFW.GLFW_CURSOR, org.lwjgl.glfw.GLFW.GLFW_CURSOR_HIDDEN);
+        }
+
         if (!initialized) {
             lastRenderTime = currentTime;
+            startTime = currentTime; // Reset startTime on first actual render to fix lag
             initialized = true;
+            contentAlpha = 0f; // Start from transparent for fade-in
         }
 
         float deltaTime = (currentTime - lastRenderTime) / 1000f;
@@ -97,13 +92,13 @@ public class Loading {
 
         Render2D.beginOverlay();
 
-        Render2D.backgroundImage(backgroundAlpha * opacity, ZOOM_LEVEL);
+        // Solid black background
+        Render2D.rect(0, 0, fixedWidth * 2, fixedHeight * 2, 0xFF000000, 0f);
 
         float finalContentAlpha = contentAlpha * opacity;
 
         if (finalContentAlpha > 0.001f) {
-            renderLogo(fixedWidth, fixedHeight, finalContentAlpha);
-            renderLoadingText(fixedWidth, fixedHeight, finalContentAlpha, currentTime);
+            renderLogo(fixedWidth, fixedHeight, finalContentAlpha, currentTime);
         }
 
         Render2D.endOverlay();
@@ -113,173 +108,110 @@ public class Loading {
         pulseTime += deltaTime * 2f;
         animatedProgress = MathHelper.lerp(deltaTime * 5f, animatedProgress, targetProgress);
 
-        backgroundAlpha = MathHelper.lerp(deltaTime * 5f, backgroundAlpha, 1f);
-        if (backgroundAlpha > 0.99f) {
-            backgroundAlpha = 1f;
-        }
-
         if (!isFadingOut) {
-            contentAlpha = MathHelper.lerp(deltaTime * 3f, contentAlpha, 1f);
-            if (contentAlpha > 0.99f) {
-                contentAlpha = 1f;
-            }
+            contentAlpha = Math.min(contentAlpha + deltaTime * 1.5f, 1f); // Smooth fade in (approx 0.6s)
         } else {
-            contentAlpha -= deltaTime * 2f;
+            contentAlpha -= deltaTime * 2.5f; // Faster fade out (~0.4 seconds)
             if (contentAlpha < 0f) {
                 contentAlpha = 0f;
+                // Restore cursor visibility
+                org.lwjgl.glfw.GLFW.glfwSetInputMode(MinecraftClient.getInstance().getWindow().getHandle(), org.lwjgl.glfw.GLFW.GLFW_CURSOR, org.lwjgl.glfw.GLFW.GLFW_CURSOR_NORMAL);
                 readyToClose = true;
             }
         }
 
-        if (!isFadingOut) {
-            updateTextAnimation(currentTime, deltaTime);
-        }
-
         if (allTextsShown && resourcesLoaded && !isFadingOut) {
-            long elapsed = currentTime - lastTextShownTime;
-            if (elapsed >= LAST_TEXT_DISPLAY_DURATION) {
+            long totalElapsed = currentTime - startTime;
+            if (totalElapsed >= MIN_DISPLAY_TIME) {
                 isFadingOut = true;
             }
         }
     }
 
-    private void updateTextAnimation(long currentTime, float deltaTime) {
-        if (allTextsShown) {
-            return;
-        }
-
-        if (!isTransitioning) {
-            long elapsed = currentTime - lastTextChangeTime;
-
-            if (currentTextIndex >= LOADING_TEXTS.length - 1) {
-                if (!allTextsShown) {
-                    allTextsShown = true;
-                    lastTextShownTime = currentTime;
-                }
-                return;
-            }
-
-            if (elapsed >= TEXT_DISPLAY_DURATION) {
-                isTransitioning = true;
-                transitionStartTime = currentTime;
-            }
-        }
-
-        if (isTransitioning) {
-            long elapsed = currentTime - transitionStartTime;
-            float rawProgress = MathHelper.clamp((float) elapsed / TEXT_TRANSITION_DURATION, 0f, 1f);
-            float easedProgress = easeOutQuad(rawProgress);
-
-            currentTextOffsetY = 12f * easedProgress;
-            currentTextAlpha = 1f - easedProgress * 1.5f;
-            currentTextAlpha = MathHelper.clamp(currentTextAlpha, 0f, 1f);
-
-            newTextOffsetY = -10f * (1f - easedProgress);
-            newTextAlpha = easedProgress * 1.3f;
-            newTextAlpha = MathHelper.clamp(newTextAlpha, 0f, 1f);
-
-            if (rawProgress >= 1f) {
-                isTransitioning = false;
-                currentTextIndex++;
-                currentTextOffsetY = 0f;
-                currentTextAlpha = 1f;
-                newTextOffsetY = -12f;
-                newTextAlpha = 0f;
-                lastTextChangeTime = currentTime;
-
-                if (currentTextIndex >= LOADING_TEXTS.length - 1) {
-                    allTextsShown = true;
-                    lastTextShownTime = currentTime;
-                }
-            }
-        }
-    }
-
-    private float easeOutQuad(float x) {
-        return 1f - (1f - x) * (1f - x);
-    }
-
-    private void renderLogo(int width, int height, float opacity) {
+    private void renderLogo(int width, int height, float opacity, long currentTime) {
         float centerX = width / 2f;
-        float centerY = height / 2f - 20;
-        renderLogoText(centerX, centerY, opacity);
-    }
+        float centerY = height / 2f; // Restore logo position to center
 
-    private void renderLogoText(float centerX, float centerY, float opacity) {
-        int textAlpha = (int) (opacity * 255);
-        float fontSize = 40f;
-        float breathe = (float) Math.sin(pulseTime * 1.3f) * 1.3f;
+        long elapsedTime = currentTime - startTime;
+        float elapsedSeconds = elapsedTime / 1000f;
 
-        String text = "A";
-        float textWidth = Fonts.ICONS.getWidth(text, fontSize);
-        float textHeight = Fonts.ICONS.getHeight(fontSize);
+        int charsToShow = Math.min(fullText.length(), (int) (elapsedSeconds / TYPING_SPEED));
 
-        int shadowColor = withAlpha(0xFF000000, textAlpha / 3);
-        Fonts.ICONS.draw(text, centerX - textWidth / 2f + 2, centerY - textHeight / 2f + 2 + breathe, fontSize, shadowColor);
+        float fontSize = 16f;
+        float y = centerY - fontSize / 2f;
 
-        int mainColor = withAlpha(new Color(255, 255, 255, 255).getRGB(), textAlpha);
-        Fonts.ICONS.draw(text, centerX - textWidth / 2f, centerY - textHeight / 2f + breathe, fontSize, mainColor);
-    }
-
-    private void renderLoadingText(int width, int height, float opacity, long currentTime) {
-        float fontSize = 11f;
-        float baseY = height / 2f + 30;
-        float centerX = width / 2f;
-
-        if (currentTextAlpha > 0.01f && currentTextIndex < LOADING_TEXTS.length) {
-            String currentText = LOADING_TEXTS[currentTextIndex];
-            float currentWidth = Fonts.REGULARNEW.getWidth(currentText, fontSize);
-            int alpha = (int) (opacity * currentTextAlpha * 255);
-
-            Fonts.REGULARNEW.draw(
-                    currentText,
-                    centerX - currentWidth / 2f,
-                    baseY + currentTextOffsetY,
-                    fontSize,
-                    withAlpha(TEXT_COLOR_BRIGHT, alpha)
-            );
+        float currentX = centerX;
+        
+        float totalWidth = 0f;
+        for (int i = 0; i < fullText.length(); i++) {
+            String chStr = String.valueOf(fullText.charAt(i));
+            float charW = Fonts.BOLD.getWidth(chStr, fontSize);
+            totalWidth += charW * 0.95f;
         }
+        
+        currentX = centerX - totalWidth / 2f;
+        int alphaInt = (int)(opacity * 255);
+        
+        for (int i = 0; i < charsToShow; i++) {
+            char ch = fullText.charAt(i);
+            String chStr = String.valueOf(ch);
+            float charW = Fonts.BOLD.getWidth(chStr, fontSize);
 
-        if (isTransitioning && newTextAlpha > 0.01f) {
-            int nextIndex = currentTextIndex + 1;
-            if (nextIndex < LOADING_TEXTS.length) {
-                String nextText = LOADING_TEXTS[nextIndex];
-                float nextWidth = Fonts.REGULARNEW.getWidth(nextText, fontSize);
-                int alpha = (int) (opacity * newTextAlpha * 255);
-
-                Fonts.REGULARNEW.draw(
-                        nextText,
-                        centerX - nextWidth / 2f,
-                        baseY + newTextOffsetY,
-                        fontSize,
-                        withAlpha(TEXT_COLOR_BRIGHT, alpha)
-                );
+            int color;
+            if (i < part1.length()) {
+                color = withAlpha(TEXT_COLOR_WHITE, alphaInt);
+            } else {
+                color = withAlpha(TEXT_COLOR_PURPLE, alphaInt);
             }
+
+            try {
+                Fonts.BOLD.draw(chStr, currentX, y, fontSize, color);
+            } catch (Exception e) {}
+            
+            currentX += charW * 0.95f;
+        }
+
+        if (charsToShow >= fullText.length() && !allTextsShown) {
+            allTextsShown = true;
+            lastTextShownTime = currentTime;
+        }
+
+        renderWin11Spinner(centerX, y + fontSize + 100, currentTime, opacity); // Move spinner even lower below text
+    }
+
+    private void renderWin11Spinner(float centerX, float centerY, long currentTime, float alpha) {
+        float radius = 6.0f; 
+        float thickness = 2.0f; // Slightly thinner for elegance
+        long animationDuration = 1500L; // Much faster rotation (1.5s) for "adequate" feel
+        
+        long elapsed = currentTime % animationDuration;
+        float progress = elapsed / (float) animationDuration;
+        
+        float rotation = progress * 2 * (float)Math.PI;
+        
+        float arcLength = (float)(Math.PI / 2); 
+        float startAngle = rotation - (float)(Math.PI / 2);
+        
+        int alphaInt = (int)(alpha * 255);
+        int segments = 24;
+        for (int i = 0; i < segments; i++) {
+            float a1 = startAngle + arcLength * (i / (float) segments);
+            float a2 = startAngle + arcLength * ((i + 1) / (float) segments);
+            
+            int color = withAlpha(0xFFFFFFFF, alphaInt);
+            drawSpinnerSegment(centerX, centerY, radius, a1, a2, thickness, color);
         }
     }
-
-    public void markComplete() {
-        resourcesLoaded = true;
-    }
-
-    public boolean isContentFadedOut() {
-        return isFadingOut && contentAlpha <= 0.01f;
-    }
-
-    public boolean isReadyToClose() {
-        return readyToClose;
-    }
-
-    public boolean isComplete() {
-        return allTextsShown && resourcesLoaded;
-    }
-
-    public boolean isFadingOut() {
-        return isFadingOut;
-    }
-
-    public float getContentAlpha() {
-        return contentAlpha;
+    
+    private void drawSpinnerSegment(float cx, float cy, float r, float a1, float a2, float thick, int color) {
+        float x1 = cx + (float)Math.cos(a1) * r;
+        float y1 = cy + (float)Math.sin(a1) * r;
+        float x2 = cx + (float)Math.cos(a2) * r;
+        float y2 = cy + (float)Math.sin(a2) * r;
+        
+        float segX = (x1 + x2) / 2 - thick / 2;
+        float segY = (y1 + y2) / 2 - thick / 2;
+        Render2D.rect(segX, segY, thick, thick, color, thick / 2);
     }
 
     public void setProgress(float progress) {
@@ -297,15 +229,6 @@ public class Loading {
         lastRenderTime = 0L;
         startTime = Util.getMeasuringTimeMs();
         initialized = false;
-        currentTextIndex = 0;
-        currentTextOffsetY = 0f;
-        currentTextAlpha = 1f;
-        newTextOffsetY = -12f;
-        newTextAlpha = 0f;
-        lastTextChangeTime = startTime;
-        isTransitioning = false;
-        transitionStartTime = 0L;
-        backgroundAlpha = 0f;
         contentAlpha = 0f;
         isFadingOut = false;
         readyToClose = false;
@@ -314,9 +237,10 @@ public class Loading {
         lastTextShownTime = 0L;
     }
 
-    public long getStartTime() {
-        return startTime;
-    }
+    public void markComplete() { resourcesLoaded = true; }
+    public boolean isReadyToClose() { return readyToClose; }
+    public boolean isContentFadedOut() { return isFadingOut && contentAlpha <= 0.01f; }
+    public float getContentAlpha() { return contentAlpha; }
 
     private int withAlpha(int color, int alpha) {
         return (color & 0x00FFFFFF) | (MathHelper.clamp(alpha, 0, 255) << 24);

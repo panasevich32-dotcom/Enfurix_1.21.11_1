@@ -2,9 +2,12 @@ package rich.screens.hud;
 
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.item.ItemStack;
+import net.minecraft.util.Identifier;
 import rich.client.draggables.AbstractHudElement;
+import rich.util.ColorUtil;
 import rich.util.animations.Direction;
 import rich.util.render.Render2D;
+import rich.util.render.font.Fonts;
 import rich.util.render.item.ItemRender;
 
 import java.awt.*;
@@ -72,29 +75,36 @@ public class Inventory extends AbstractHudElement {
         float slotsWidth = SLOTS_PER_ROW * SLOT_SIZE + (SLOTS_PER_ROW - 1) * slotGap;
         float slotsHeight = INVENTORY_ROWS * SLOT_SIZE + (INVENTORY_ROWS - 1) * slotGap;
 
+        float headerHeight = 19.0f;
         float contentWidth = slotsWidth + padding * 2;
-        float contentHeight = slotsHeight + padding * 2;
+        float contentHeight = slotsHeight + padding * 2 + headerHeight;
 
         setWidth((int) contentWidth);
-        setHeight((int) (contentHeight + 4));
+        setHeight((int) contentHeight);
 
-        float contentY = y;
+        int bgColor = ColorUtil.applyAlpha(0xFF191919, (int)(127 * alphaFactor));
+        int accent = ColorUtil.purpleBlue(5, 0);
 
-        int bgAlpha = (int) (255 * alphaFactor);
+        Render2D.blur(x, y, contentWidth, contentHeight, 22, 4, bgColor);
 
-        Render2D.gradientRect(x + 2, contentY + 2, contentWidth - 4, contentHeight - 4,
-                new int[]{
-                        new Color(52, 52, 52, bgAlpha).getRGB(),
-                        new Color(32, 32, 32, bgAlpha).getRGB(),
-                        new Color(52, 52, 52, bgAlpha).getRGB(),
-                        new Color(32, 32, 32, bgAlpha).getRGB()
-                },
-                5);
+        // Header
+        Render2D.rect(x, y, contentWidth, headerHeight, ColorUtil.applyAlpha(0xFF191919, (int)(255 * 0.5f * alphaFactor)), 4, 4, 0, 0);
 
-        Render2D.outline(x + 2, contentY + 2, contentWidth - 4, contentHeight - 4, 0.35f, new Color(90, 90, 90, bgAlpha).getRGB(), 5);
+        float iconSize = 8.5f;
+        float headerSpacing = 5f;
+        String title1 = "INVE";
+        String title2 = "NTORY";
+        float title1W = Fonts.BOLD.getWidth(title1, 7.2f);
+        float title2W = Fonts.BOLD.getWidth(title2, 7.2f);
+        float totalHeaderW = iconSize + headerSpacing + title1W + title2W;
+
+        float startX = x + contentWidth / 2 - totalHeaderW / 2;
+        Render2D.texture(Identifier.of("rich", "images/elements/inventory.png"), startX, y + headerHeight / 2 - iconSize / 2, iconSize, iconSize, 0, 0, 1, 1, ColorUtil.applyAlpha(accent, (int)(255 * alphaFactor)), 0f, 0f);
+        Fonts.BOLD.draw(title1, startX + iconSize + headerSpacing, y + headerHeight / 2 - 3.5f, 7.2f, ColorUtil.applyAlpha(accent, (int)(255 * alphaFactor)));
+        Fonts.BOLD.draw(title2, startX + iconSize + headerSpacing + title1W, y + headerHeight / 2 - 3.5f, 7.2f, ColorUtil.applyAlpha(0xFFEEEEEE, (int)(255 * alphaFactor)));
 
         float slotsStartX = x + padding;
-        float slotsStartY = contentY + padding;
+        float slotsStartY = y + headerHeight + padding;
 
         List<CountLabel> countLabels = new ArrayList<>();
 
@@ -107,7 +117,7 @@ public class Inventory extends AbstractHudElement {
 
                 ItemStack stack = mc.player.getInventory().getStack(slotIndex);
 
-                Render2D.rect(slotX, slotY, SLOT_SIZE, SLOT_SIZE, new Color(28, 28, 28, bgAlpha).getRGB(), 2);
+                Render2D.rect(slotX, slotY, SLOT_SIZE, SLOT_SIZE, ColorUtil.applyAlpha(0xFF1C1C1C, (int)(128 * alphaFactor)), 2);
 
                 if (!stack.isEmpty()) {
                     float itemSize = 16 * ITEM_SCALE;

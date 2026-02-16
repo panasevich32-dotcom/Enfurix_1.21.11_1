@@ -1,40 +1,16 @@
-# gradle
-
 .gradle/
 build/
-out/
-classes/
-
-# eclipse
-
-*.launch
-
-# idea
-
+run/
+.fabric/
+loom-cache/
+*.log
+*.dat
+*.dat_old
 .idea/
 *.iml
-*.ipr
-*.iws
-
-# vscode
-
-.settings/
-.vscode/
+out/
 bin/
-.classpath
-.project
-
-# macos
-
-*.DS_Store
-
-# fabric
-
-run/
-
-# java
-
-hs_err_*.log
-replay_*.log
-*.hprof
-*.jfr
+temp_gradle/
+temp_gradle_8.12/
+gradle-8.5-bin.zip
+gradle-8.12-bin.zip

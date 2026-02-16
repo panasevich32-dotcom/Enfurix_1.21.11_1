@@ -34,7 +34,7 @@ public class AutoBuyManager {
 
             AutoBuy autoBuy = AutoBuy.getInstance();
             if (autoBuy != null && autoBuy.isState()) {
-                autoBuy.sendPauseSync(!enabled);
+                // Network sync removed
             }
         }
     }

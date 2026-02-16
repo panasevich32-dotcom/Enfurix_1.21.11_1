@@ -8,6 +8,7 @@ import rich.util.config.impl.ConfigPath;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -126,7 +127,7 @@ public class ConfigDataHandler {
             ConfigSystem.getInstance().save();
             Files.deleteIfExists(configFile);
             Path currentConfig = ConfigPath.getConfigFile();
-            Files.copy(currentConfig, configFile);
+            Files.copy(currentConfig, configFile, StandardCopyOption.REPLACE_EXISTING);
             return true;
         } catch (Exception e) {
             return false;

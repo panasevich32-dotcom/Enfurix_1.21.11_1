@@ -1,6 +1,7 @@
 package rich.mixin;
 
 import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.gui.Click;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.screen.ingame.GenericContainerScreen;
 import net.minecraft.client.gui.screen.ingame.HandledScreen;
@@ -16,6 +17,8 @@ import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
+import rich.Initialization;
 import rich.modules.impl.misc.AutoBuy;
 import rich.modules.impl.misc.autoparser.AutoParser;
 import rich.modules.impl.misc.autoparser.dev.ItemParser;
@@ -88,7 +91,6 @@ public abstract class GenericContainerScreenMixin extends HandledScreen<GenericC
 
         updateAutoBuyButton();
         updateAutoParserButton();
-        renderNetworkInfo(context, mc, title);
     }
 
     @Unique
@@ -125,32 +127,6 @@ public abstract class GenericContainerScreenMixin extends HandledScreen<GenericC
         if (discountSlider != null) {
             discountSlider.active = !isRunning;
         }
-    }
-
-    @Unique
-    private void renderNetworkInfo(DrawContext context, MinecraftClient mc, String title) {
-        if (autoBuyButton == null || !title.contains("Аукцион")) return;
-
-        AutoBuy autoBuyModule = AutoBuy.getInstance();
-        if (autoBuyModule == null || !autoBuyModule.isState()) return;
-
-        int clients = autoBuyModule.getNetworkManager().getConnectedClientCount();
-        int inAuction = autoBuyModule.getNetworkManager().getClientsInAuctionCount();
-        boolean connected = autoBuyModule.getNetworkManager().isConnectedToServer();
-        boolean isServer = autoBuyModule.getNetworkManager().isServerRunning();
-
-        String info;
-        if (isServer) {
-            info = "§7Клиентов: §b" + clients + " §7В аукционе: §b" + inAuction;
-        } else if (connected) {
-            info = "§aПодключён к серверу";
-        } else {
-            info = "§cНет подключения";
-        }
-
-        int infoX = (this.width - this.backgroundWidth) / 2 + this.backgroundWidth / 2;
-        int infoY = (this.height - this.backgroundHeight) / 2 - 10;
-        context.drawCenteredTextWithShadow(mc.textRenderer, Text.literal(info), infoX, infoY, 0xFFFFFF);
     }
 
     @Unique

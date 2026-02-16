@@ -1,268 +1,96 @@
 package rich.screens.hud;
 
+import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.DrawContext;
+import net.minecraft.client.util.math.MatrixStack;
+import rich.client.draggables.HudOpacity;
 import rich.client.draggables.AbstractHudElement;
-import rich.modules.impl.render.Hud;
+import rich.util.ColorUtil;
 import rich.util.render.Render2D;
 import rich.util.render.font.Fonts;
-import rich.util.tps.TPSCalculate;
 
 import java.awt.*;
-import java.time.LocalTime;
-import java.time.format.DateTimeFormatter;
 
 public class Watermark extends AbstractHudElement {
 
-    private String lastFps = "";
-    private String oldFps = "";
-    private long fpsAnimationStart = 0;
+    private int fpsCount = 0;
+    private long lastFpsUpdate = 0;
 
-    private String lastTime = "";
-    private String oldTime = "";
-    private long timeAnimationStart = 0;
-
-    private String lastTps = "";
-    private String oldTps = "";
-    private long tpsAnimationStart = 0;
-
-    private static final long ANIMATION_DURATION = 200;
-    private static final float ANIMATION_OFFSET = 8.0f;
+    // Glass settings (from old base defaults)
+    private int glassOpacity = 180;
+    private int glassStrength = 30;
+    private float blurQuality = 12f;
+    private float liquid = 0.5f;
 
     public Watermark() {
-        super("Watermark", 10, 10, 200, 24, false);
-        startAnimation();
+        super("Watermark", 10, 10, 92, 20, true);
     }
 
     @Override
     public void tick() {
-    }
-
-    private int clampAlpha(float alpha) {
-        return Math.max(0, Math.min(255, (int) (alpha * 255)));
+        long now = System.currentTimeMillis();
+        if (now - lastFpsUpdate > 100) {
+            fpsCount = mc.getCurrentFps();
+            lastFpsUpdate = now;
+        }
     }
 
     @Override
     public void drawDraggable(DrawContext context, int alpha) {
         if (alpha <= 0) return;
+        // Apply global opacity
+        alpha = HudOpacity.applyGlobalOpacity(alpha);
+        // Apply global blur
+        float blurQuality = HudOpacity.getGlobalBlur();
 
-        float x = 20;
-        float y = 5;
+//        MatrixStack matrix = context.getMatrices();
 
-        String username = mc.getSession().getUsername();
-        String fpsNumber = String.valueOf(mc.getCurrentFps());
-        String fpsText = "fps";
-        String time = LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm"));
+        String name = "ENFURIX";
+        String fps = String.valueOf(fpsCount);
+        String split = " | ";
 
-        boolean showTps = Hud.getInstance() != null && Hud.getInstance().showTps.isValue();
+        float nameWidth = Fonts.BOLD.getWidth(name, 7.5f);
+        float fpsWidth = Fonts.BOLD.getWidth(fps, 7.5f);
+        float splitWidth = Fonts.BOLD.getWidth(split, 7.5f);
 
-        float tpsValue = 20.0f;
-        if (TPSCalculate.getInstance() != null) {
-            tpsValue = TPSCalculate.getInstance().getTpsRounded();
-        }
-        String tpsNumber = String.format("%.1f", tpsValue);
-        String tpsText = "tps";
+        // Calculate dimensions
+        float totalWidth = nameWidth + splitWidth + fpsWidth + 20; // padding
+        float totalHeight = 20f;
 
-        long currentTime = System.currentTimeMillis();
+        this.width = (int) totalWidth + 12;
+        this.height = (int) totalHeight;
 
-        if (!fpsNumber.equals(lastFps)) {
-            oldFps = lastFps;
-            lastFps = fpsNumber;
-            fpsAnimationStart = currentTime;
-        }
+        // Glass colors from old base
+        int glassColor = ColorUtil.applyAlpha(new Color(16, 17, 18, 255).getRGB(), glassOpacity * alpha / 255);
+        int outlineColor = ColorUtil.applyAlpha(new Color(255, 255, 255, 80).getRGB(), (int)(glassStrength * 2.55f * alpha / 255));
+        int accentColor = 0xFF6A6AFF; // Purple accent
 
-        if (!time.equals(lastTime)) {
-            oldTime = lastTime;
-            lastTime = time;
-            timeAnimationStart = currentTime;
-        }
+        float x = getX();
+        float y = getY();
 
-        if (!tpsNumber.equals(lastTps)) {
-            oldTps = lastTps;
-            lastTps = tpsNumber;
-            tpsAnimationStart = currentTime;
-        }
+        // Blur background
+        Render2D.blur(x, y, totalWidth + 12, totalHeight, blurQuality, 4, glassColor);
 
-        float fpsAnimation = Math.min(1.0f, (currentTime - fpsAnimationStart) / (float) ANIMATION_DURATION);
-        float timeAnimation = Math.min(1.0f, (currentTime - timeAnimationStart) / (float) ANIMATION_DURATION);
-        float tpsAnimation = Math.min(1.0f, (currentTime - tpsAnimationStart) / (float) ANIMATION_DURATION);
+        // Glass rectangle with outline
+        Render2D.rect(x, y, totalWidth + 12, totalHeight, glassColor, 4);
+        Render2D.outline(x, y, totalWidth + 12, totalHeight, 0.5f, outlineColor, 4);
 
-        float usernameWidth = Fonts.BOLD.getWidth(username, 6);
-        float fpsNumberWidth = Fonts.BOLD.getWidth(fpsNumber, 6);
-        float fpsTextWidth = Fonts.BOLD.getWidth(fpsText, 6);
-        float timeWidth = Fonts.BOLD.getWidth(time, 6);
-        float tpsNumberWidth = Fonts.BOLD.getWidth(tpsNumber, 6);
-        float tpsTextWidth = Fonts.BOLD.getWidth(tpsText, 6);
+        float currentX = x + 6;
+        float textY = y + (totalHeight - 8) / 2f;
 
-        float totalWidth = 10 + 12 + usernameWidth + 10 + 8 + 10 + 12 + fpsNumberWidth + 2 + fpsTextWidth + 10 + 8 + 10 + 12 + timeWidth - 18;
-        float tpsBoxWidth = 10 + 12 + 12 + tpsNumberWidth + 2 + tpsTextWidth + 2;
+        // Name
+        Fonts.BOLD.draw(name, currentX, textY, 7.5f, ColorUtil.applyAlpha(accentColor, alpha));
+        currentX += nameWidth + splitWidth - 3;
 
-        if (showTps) {
-            setWidth((int) (totalWidth + tpsBoxWidth + 30));
-        } else {
-            setWidth((int) (totalWidth + 30));
-        }
-        setHeight(22);
+        // Splitter
+        Fonts.BOLD.draw(split, currentX, textY, 7.5f, ColorUtil.applyAlpha(0xFFAAAAAA, (int)(alpha * 0.6f)));
+        currentX += splitWidth - 3;
 
-        Render2D.gradientRect(x - 12, y + 3, 20, 20,
-                new int[]{
-                        new Color(52, 52, 52, 255).getRGB(),
-                        new Color(22, 22, 22, 255).getRGB(),
-                        new Color(52, 52, 52, 255).getRGB(),
-                        new Color(22, 22, 22, 255).getRGB()
-                },
-                5);
+        // FPS
+        Fonts.BOLD.draw(fps, currentX, textY, 7.5f, ColorUtil.applyAlpha(-1, alpha));
+        currentX += fpsWidth + 6;
 
-        Render2D.outline(x - 12, y + 3, 20, 20, 0.35f, new Color(90, 90, 90, 255).getRGB(), 5);
-
-        Render2D.gradientRect(x + 10, y + 3, totalWidth, 20,
-                new int[]{
-                        new Color(52, 52, 52, 255).getRGB(),
-                        new Color(22, 22, 22, 255).getRGB(),
-                        new Color(52, 52, 52, 255).getRGB(),
-                        new Color(22, 22, 22, 255).getRGB()
-                },
-                5);
-
-        Render2D.outline(x + 10, y + 3, totalWidth, 20, 0.35f, new Color(90, 90, 90, 255).getRGB(), 5);
-
-        float tpsBoxX = x + 12 + totalWidth;
-
-        if (showTps) {
-            Render2D.gradientRect(tpsBoxX, y + 3, tpsBoxWidth, 20,
-                    new int[]{
-                            new Color(52, 52, 52, 255).getRGB(),
-                            new Color(22, 22, 22, 255).getRGB(),
-                            new Color(52, 52, 52, 255).getRGB(),
-                            new Color(22, 22, 22, 255).getRGB()
-                    },
-                    5);
-
-            Render2D.outline(tpsBoxX, y + 3, tpsBoxWidth, 20, 0.35f, new Color(90, 90, 90, 255).getRGB(), 5);
-        }
-
-        float textY = y + 7;
-        float textX = x + 10;
-
-        Fonts.ICONS.draw("A", textX - 18, textY, 12, new Color(255, 255, 255, 255).getRGB());
-
-        float offsetX = textX + 5;
-
-        Fonts.CATEGORY_ICONS.draw("d", offsetX, textY + 1, 10, new Color(225, 225, 225, 255).getRGB());
-        offsetX += 12;
-
-        Fonts.BOLD.draw(username, offsetX, textY + 3, 6, new Color(255, 255, 255, 255).getRGB());
-        offsetX += usernameWidth + 5;
-
-        Fonts.TEST.draw("»", offsetX, textY + 1.5f, 8, new Color(155, 155, 155, 255).getRGB());
-        offsetX += 12;
-
-        Fonts.CATEGORY_ICONS.draw("b", offsetX, textY + 2.5f, 9, new Color(225, 225, 225, 255).getRGB());
-        offsetX += 12;
-
-        float fpsOffsetX = offsetX;
-        drawAnimatedTextPerChar(fpsNumber, oldFps, fpsOffsetX, textY + 3, 6, fpsAnimation);
-        offsetX += fpsNumberWidth + 2;
-
-        Fonts.BOLD.draw(fpsText, offsetX, textY + 3, 6, new Color(155, 155, 155, 255).getRGB());
-        offsetX += fpsTextWidth + 5;
-
-        Fonts.TEST.draw("»", offsetX, textY + 1.5f, 8, new Color(155, 155, 155, 255).getRGB());
-        offsetX += 12;
-
-        Fonts.CATEGORY_ICONS.draw("n", offsetX, textY + 2.5f, 9, new Color(225, 225, 225, 255).getRGB());
-        offsetX += 12;
-
-        float timeOffsetX = offsetX;
-        drawAnimatedTextPerChar(time, oldTime, timeOffsetX, textY + 3, 6, timeAnimation);
-
-        if (showTps) {
-            Fonts.ICONSTYPETHO.draw("t", tpsBoxX + 5, textY, 12, new Color(225, 225, 225, 255).getRGB());
-
-            float tpsOffsetX = tpsBoxX + 19;
-
-            Fonts.TEST.draw("»", tpsOffsetX, textY + 1.5f, 8, new Color(155, 155, 155, 255).getRGB());
-            tpsOffsetX += 8;
-
-            drawAnimatedTextPerChar(tpsNumber, oldTps, tpsOffsetX, textY + 3, 6, tpsAnimation);
-            tpsOffsetX += tpsNumberWidth + 2;
-
-            Fonts.BOLD.draw(tpsText, tpsOffsetX, textY + 3, 6, new Color(155, 155, 155, 255).getRGB());
-        }
-    }
-
-    private void drawAnimatedTextPerChar(String newText, String oldText, float x, float y, float size, float progress) {
-        if (oldText.isEmpty() || progress >= 1.0f) {
-            Fonts.BOLD.draw(newText, x, y, size, new Color(255, 255, 255, 255).getRGB());
-            return;
-        }
-
-        float offsetX = x;
-        int maxLen = Math.max(newText.length(), oldText.length());
-
-        String paddedNew = padLeft(newText, maxLen);
-        String paddedOld = padLeft(oldText, maxLen);
-
-        for (int i = 0; i < paddedNew.length(); i++) {
-            char newChar = paddedNew.charAt(i);
-            char oldChar = paddedOld.charAt(i);
-
-            if (newChar == ' ' && oldChar == ' ') {
-                continue;
-            }
-
-            float charWidth = Fonts.BOLD.getWidth(String.valueOf(newChar != ' ' ? newChar : oldChar), size);
-
-            boolean isNewDigit = Character.isDigit(newChar) || newChar == '.';
-            boolean isOldDigit = Character.isDigit(oldChar) || oldChar == '.';
-            boolean hasChanged = newChar != oldChar;
-
-            if (!hasChanged || (!isNewDigit && !isOldDigit)) {
-                if (newChar != ' ') {
-                    Fonts.BOLD.draw(String.valueOf(newChar), offsetX, y, size, new Color(255, 255, 255, 255).getRGB());
-                }
-            } else {
-                float easedProgress = easeOutCubic(progress);
-
-                if (oldChar != ' ' && isOldDigit) {
-                    float oldAlpha = 1.0f - easedProgress;
-                    float oldOffsetY = easedProgress * ANIMATION_OFFSET;
-                    int oldAlphaClamped = clampAlpha(oldAlpha);
-                    if (oldAlphaClamped > 0) {
-                        int oldColor = new Color(255, 255, 255, oldAlphaClamped).getRGB();
-                        Fonts.BOLD.draw(String.valueOf(oldChar), offsetX, y + oldOffsetY, size, oldColor);
-                    }
-                }
-
-                if (newChar != ' ' && isNewDigit) {
-                    float newAlpha = easedProgress;
-                    float newOffsetY = (1.0f - easedProgress) * -ANIMATION_OFFSET;
-                    int newAlphaClamped = clampAlpha(newAlpha);
-                    if (newAlphaClamped > 0) {
-                        int newColor = new Color(255, 255, 255, newAlphaClamped).getRGB();
-                        Fonts.BOLD.draw(String.valueOf(newChar), offsetX, y + newOffsetY, size, newColor);
-                    }
-                }
-            }
-
-            if (newChar != ' ') {
-                offsetX += charWidth;
-            }
-        }
-    }
-
-    private String padLeft(String text, int length) {
-        if (text.length() >= length) {
-            return text;
-        }
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < length - text.length(); i++) {
-            sb.append(' ');
-        }
-        sb.append(text);
-        return sb.toString();
-    }
-
-    private float easeOutCubic(float t) {
-        return 1.0f - (float) Math.pow(1.0 - t, 3);
+        // Icon (using category icon font)
+        Fonts.ICONS.draw("w", currentX, textY - 0.5f, 8f, ColorUtil.applyAlpha(accentColor, alpha));
     }
 }

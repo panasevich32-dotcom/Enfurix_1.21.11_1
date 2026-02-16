@@ -127,7 +127,13 @@ public class AuctionUtils {
     }
 
     private static boolean isTntBlackType(ItemStack stack) {
-        return loreContains(stack, "обсидиан") || loreContains(stack, "способен взорвать обсидиан");
+        String name = stack.getName().getString().toLowerCase();
+        return name.contains("black") || loreContains(stack, "обсидиан") || loreContains(stack, "способен взорвать обсидиан");
+    }
+
+    private static boolean isTntWhiteType(ItemStack stack) {
+        String name = stack.getName().getString().toLowerCase();
+        return name.contains("white") || loreContains(stack, "в 5 раз сильнее");
     }
 
     private static String getLockpickType(ItemStack stack) {
@@ -201,7 +207,8 @@ public class AuctionUtils {
     }
 
     private static boolean isValidTnt(ItemStack stack) {
-        return loreContains(stack, "динамит взрывается");
+        String name = stack.getName().getString().toLowerCase();
+        return name.contains("tier") || loreContains(stack, "динамит взрывается");
     }
 
     private static boolean isValidDragonSkin(ItemStack stack) {
@@ -413,9 +420,10 @@ public class AuctionUtils {
             if (!isValidTnt(a)) {
                 return false;
             }
-            boolean aIsBlack = isTntBlackType(a);
-            boolean bIsBlack = isTntBlackType(b);
-            if (aIsBlack != bIsBlack) {
+            if (isTntBlackType(a) != isTntBlackType(b)) {
+                return false;
+            }
+            if (isTntWhiteType(a) != isTntWhiteType(b)) {
                 return false;
             }
             return true;

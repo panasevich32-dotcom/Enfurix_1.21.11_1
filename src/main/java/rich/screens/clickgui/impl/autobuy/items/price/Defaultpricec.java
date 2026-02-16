@@ -87,7 +87,7 @@ public class Defaultpricec {
         defaultPrices.put("Талисман Крушителя", 1000);
         defaultPrices.put("Талисман Тритона", 1000);
         defaultPrices.put("Талисман Феникса", 1000);
-        defaultPrices.put("ТNT - TIER BLACK", 1000);
+        defaultPrices.put("TNT - TIER BLACK", 1000);
         defaultPrices.put("TNT - TIER WHITE", 1000);
         defaultPrices.put("Тотем бессмертия", 1000);
         defaultPrices.put("Трапка", 1000);

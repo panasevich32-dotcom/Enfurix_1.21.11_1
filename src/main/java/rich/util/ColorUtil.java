@@ -41,6 +41,9 @@ public class ColorUtil {
     public static final int orange = new Color(255, 128, 32).getRGB();
     public static final int red = new Color(255, 64, 64).getRGB();
 
+    public static final int HUD_PURPLE = new Color(200, 100, 255).getRGB();
+    public static final int HUD_BLUE = new Color(116, 126, 255).getRGB();
+
     private final long CACHE_EXPIRATION_TIME = 60 * 1000;
     private final ConcurrentHashMap<ColorKey, CacheEntry> colorCache = new ConcurrentHashMap<>();
     private final ScheduledExecutorService cacheCleaner = Executors.newScheduledThreadPool(1);
@@ -97,6 +100,19 @@ public class ColorUtil {
 
     public static int applyAlpha(int color, float alpha) {
         return applyAlpha(color, (int)(alpha * 255));
+    }
+
+    public static int purpleBlue(int speed, int index) {
+        float h = (System.currentTimeMillis() + index) % (speed * 1000L) / (float) (speed * 1000L);
+        float sin = (float) Math.sin(h * Math.PI * 2);
+        float factor = (sin + 1) / 2.0f;
+        return interpolateColor(HUD_BLUE, HUD_PURPLE, factor);
+    }
+
+    public static int[] getPurpleBlueGradient(int speed, int index) {
+        int c1 = purpleBlue(speed, index);
+        int c2 = purpleBlue(speed, index + 500);
+        return new int[]{c1, c1, c2, c2};
     }
 
     public int red(int c) {return (c >> 16) & 0xFF;}

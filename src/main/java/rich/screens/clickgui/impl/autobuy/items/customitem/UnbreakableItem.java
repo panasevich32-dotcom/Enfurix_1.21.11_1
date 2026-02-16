@@ -22,7 +22,7 @@ import rich.util.config.impl.autobuyconfig.AutoBuyConfig;
 import java.util.List;
 import java.util.Optional;
 
-public class UnbreakableItem implements AutoBuyableItem {
+public class  UnbreakableItem implements AutoBuyableItem {
     private final String displayName;
     private final Item material;
     private final int price;

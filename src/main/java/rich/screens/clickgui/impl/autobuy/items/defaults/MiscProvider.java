@@ -1,7 +1,9 @@
 package rich.screens.clickgui.impl.autobuy.items.defaults;
 
+import net.minecraft.component.DataComponentTypes;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
+import net.minecraft.text.Text;
 import rich.screens.clickgui.impl.autobuy.AutoBuyableItem;
 import rich.screens.clickgui.impl.autobuy.items.price.Defaultpricec;
 import rich.screens.clickgui.impl.autobuy.util.KrushItem;
@@ -37,7 +39,17 @@ public class MiscProvider {
         misc.add(new KrushItem("Обсидиан", Items.OBSIDIAN, new ItemStack(Items.OBSIDIAN), Defaultpricec.getPrice("Обсидиан")));
         misc.add(new KrushItem("Тотем бессмертия", Items.TOTEM_OF_UNDYING, new ItemStack(Items.TOTEM_OF_UNDYING), Defaultpricec.getPrice("Тотем бессмертия")));
         misc.add(new KrushItem("Палка ифрита", Items.BLAZE_ROD, new ItemStack(Items.BLAZE_ROD), Defaultpricec.getPrice("Палка ифрита")));
+        
         misc.add(new KrushItem("Динамит", Items.TNT, new ItemStack(Items.TNT), Defaultpricec.getPrice("Динамит")));
+        
+        ItemStack whiteTnt = new ItemStack(Items.TNT);
+        whiteTnt.set(DataComponentTypes.CUSTOM_NAME, Text.literal("TNT - TIER WHITE"));
+        misc.add(new KrushItem("TNT - TIER WHITE", Items.TNT, whiteTnt, Defaultpricec.getPrice("TNT - TIER WHITE")));
+
+        ItemStack blackTnt = new ItemStack(Items.TNT);
+        blackTnt.set(DataComponentTypes.CUSTOM_NAME, Text.literal("TNT - TIER BLACK"));
+        misc.add(new KrushItem("TNT - TIER BLACK", Items.TNT, blackTnt, Defaultpricec.getPrice("TNT - TIER BLACK")));
+
         misc.add(new KrushItem("Яйцо зомби-жителя", Items.ZOMBIE_VILLAGER_SPAWN_EGG, new ItemStack(Items.ZOMBIE_VILLAGER_SPAWN_EGG), Defaultpricec.getPrice("Яйцо зомби-жителя")));
         misc.add(new KrushItem("Голова скелета", Items.SKELETON_SKULL, new ItemStack(Items.SKELETON_SKULL), Defaultpricec.getPrice("Голова скелета")));
         misc.add(new KrushItem("Голова зомби", Items.ZOMBIE_HEAD, new ItemStack(Items.ZOMBIE_HEAD), Defaultpricec.getPrice("Голова зомби")));

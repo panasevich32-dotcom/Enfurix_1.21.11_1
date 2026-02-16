@@ -3,6 +3,7 @@ package rich.screens.hud;
 import net.minecraft.client.gui.DrawContext;
 import rich.client.draggables.AbstractHudElement;
 import rich.modules.impl.render.Hud;
+import rich.util.ColorUtil;
 import rich.util.render.Render2D;
 import rich.util.render.font.Fonts;
 
@@ -21,7 +22,7 @@ public class Info extends AbstractHudElement {
     private static final double DISPLAY_SMOOTHING = 0.03;
 
     public Info() {
-        super("Info", 10, 0, 200, 24, false);
+        super("Info", 10, 0, 200, 24, true);
         startAnimation();
     }
 
@@ -38,10 +39,9 @@ public class Info extends AbstractHudElement {
         if (alpha <= 0) return;
         if (mc.player == null) return;
 
-        boolean showBps = Hud.getInstance() != null && Hud.getInstance().showBps.isValue();
-
         long currentTime = System.currentTimeMillis();
         double deltaTime = (currentTime - lastUpdateTime) / 1000.0;
+        if (deltaTime > 0.5) deltaTime = 0; // Prevent huge jumps after lag
 
         if (lastUpdateTime > 0 && deltaTime > 0) {
             double dx = mc.player.getX() - lastX;
@@ -50,127 +50,69 @@ public class Info extends AbstractHudElement {
             double instantBps = distance / deltaTime;
 
             currentBps = currentBps + (instantBps - currentBps) * BPS_SMOOTHING;
-            targetBps = roundToStep(currentBps, 0.50);
+            targetBps = roundToStep(currentBps, 0.01);
         }
 
-        displayBps = displayBps + (targetBps - displayBps) * DISPLAY_SMOOTHING;
+        displayBps = displayBps + (targetBps - displayBps) * 0.1; // Smoother display
 
         lastX = mc.player.getX();
         lastZ = mc.player.getZ();
         lastUpdateTime = currentTime;
 
-        float x = -5;
-        float y = 28;
+        float x = getX();
+        float y = getY();
 
-        int playerX = (int) mc.player.getX();
-        int playerY = (int) mc.player.getY();
-        int playerZ = (int) mc.player.getZ();
+        String xVal = String.valueOf((int) mc.player.getX());
+        String yVal = String.valueOf((int) mc.player.getY());
+        String zVal = String.valueOf((int) mc.player.getZ());
+        String bps = String.format("%.2f b/s", displayBps);
 
-        String xText = "x";
-        String yText = "y";
-        String zText = "z";
+        float size = 7.8f;
+        float padding = 8;
+        float gap = 6;
 
-        String xValue = String.valueOf(playerX);
-        String yValue = String.valueOf(playerY);
-        String zValue = String.valueOf(playerZ);
+        float xW = Fonts.BOLD.getWidth("X: ", size);
+        float xVW = Fonts.BOLD.getWidth(xVal, size);
+        float yW = Fonts.BOLD.getWidth("Y: ", size);
+        float yVW = Fonts.BOLD.getWidth(yVal, size);
+        float zW = Fonts.BOLD.getWidth("Z: ", size);
+        float zVW = Fonts.BOLD.getWidth(zVal, size);
+        float bpsW = Fonts.BOLD.getWidth(bps, size);
 
-        double roundedDisplayBps = roundToStep(displayBps, 0.50);
-        String bpsValue = String.format("%.2f", roundedDisplayBps);
-        String bpsText = "b/s";
+        float totalWidth = padding * 2 + xW + xVW + gap + yW + yVW + gap + zW + zVW + gap * 2 + bpsW;
+        float height = 20.0f;
 
-        float xTextWidth = Fonts.BOLD.getWidth(xText, 6);
-        float yTextWidth = Fonts.BOLD.getWidth(yText, 6);
-        float zTextWidth = Fonts.BOLD.getWidth(zText, 6);
+        this.width = (int) totalWidth;
+        this.height = (int) height;
 
-        float xValueWidth = Fonts.BOLD.getWidth(xValue, 6);
-        float yValueWidth = Fonts.BOLD.getWidth(yValue, 6);
-        float zValueWidth = Fonts.BOLD.getWidth(zValue, 6);
+        int bgColor = ColorUtil.applyAlpha(0xFF191919, (int) (alpha * 0.5f));
+        int accent = ColorUtil.purpleBlue(5, 0);
 
-        float bpsValueWidth = Fonts.BOLD.getWidth(bpsValue, 6);
-        float bpsTextWidth = Fonts.BOLD.getWidth(bpsText, 6);
+        Render2D.blur(x, y, totalWidth, height, 22, 4, bgColor);
 
-        float coordsWidth = 10 + 12 + xTextWidth + 2 + xValueWidth + 8 + 8 +
-                yTextWidth + 2 + yValueWidth + 8 + 8 +
-                zTextWidth + 2 + zValueWidth;
+        float curX = x + padding;
 
-        float bpsWidth = 10 + 12 + 12 + bpsValueWidth + 2 + bpsTextWidth + 5;
+        // Render Coords
+        Fonts.BOLD.draw("X: ", curX, y + height / 2 - 3.5f, size, ColorUtil.applyAlpha(0xFFAAAAAA, alpha));
+        curX += xW;
+        Fonts.BOLD.draw(xVal, curX, y + height / 2 - 3.5f, size, ColorUtil.applyAlpha(0xFFFFFFFF, alpha));
+        curX += xVW + gap;
 
-        setX((int) x);
-        setY((int) y);
+        Fonts.BOLD.draw("Y: ", curX, y + height / 2 - 3.5f, size, ColorUtil.applyAlpha(0xFFAAAAAA, alpha));
+        curX += yW;
+        Fonts.BOLD.draw(yVal, curX, y + height / 2 - 3.5f, size, ColorUtil.applyAlpha(0xFFFFFFFF, alpha));
+        curX += yVW + gap;
 
-        if (showBps) {
-            setWidth((int) (coordsWidth + bpsWidth + 30));
-        } else {
-            setWidth((int) (coordsWidth + 24));
-        }
-        setHeight(22);
+        Fonts.BOLD.draw("Z: ", curX, y + height / 2 - 3.5f, size, ColorUtil.applyAlpha(0xFFAAAAAA, alpha));
+        curX += zW;
+        Fonts.BOLD.draw(zVal, curX, y + height / 2 - 3.5f, size, ColorUtil.applyAlpha(0xFFFFFFFF, alpha));
+        curX += zVW + gap;
 
-        Render2D.gradientRect(x + 12, y + 3, coordsWidth, 20,
-                new int[]{
-                        new Color(52, 52, 52, 255).getRGB(),
-                        new Color(22, 22, 22, 255).getRGB(),
-                        new Color(52, 52, 52, 255).getRGB(),
-                        new Color(22, 22, 22, 255).getRGB()
-                },
-                5);
+        // Separator
+        Render2D.rect(curX + 2, y + 5, 0.5f, height - 10, ColorUtil.applyAlpha(0xFFFFFFFF, (int)(alpha * 0.15f)));
+        curX += gap + 2;
 
-        Render2D.outline(x + 12, y + 3, coordsWidth, 20, 0.35f, new Color(90, 90, 90, 255).getRGB(), 5);
-
-        float textY = y + 7;
-        float textX = x + 12;
-
-        Fonts.ICONSTYPETHO.draw("n", textX + 5, textY + 0.5f, 11, new Color(255, 255, 255, 255).getRGB());
-
-        float offsetX = textX + 22;
-
-        Fonts.BOLD.draw(xText, offsetX, textY + 3, 6, new Color(155, 155, 155, 255).getRGB());
-        offsetX += xTextWidth + 2;
-
-        Fonts.BOLD.draw(xValue, offsetX, textY + 3, 6, new Color(255, 255, 255, 255).getRGB());
-        offsetX += xValueWidth;
-
-        Fonts.TEST.draw("»", offsetX + 4, textY + 1.5f, 8, new Color(155, 155, 155, 255).getRGB());
-        offsetX += 12;
-
-        Fonts.BOLD.draw(yText, offsetX, textY + 3, 6, new Color(155, 155, 155, 255).getRGB());
-        offsetX += yTextWidth + 2;
-
-        Fonts.BOLD.draw(yValue, offsetX, textY + 3, 6, new Color(255, 255, 255, 255).getRGB());
-        offsetX += yValueWidth;
-
-        Fonts.TEST.draw("»", offsetX + 4, textY + 1.5f, 8, new Color(155, 155, 155, 255).getRGB());
-        offsetX += 12;
-
-        Fonts.BOLD.draw(zText, offsetX, textY + 3, 6, new Color(155, 155, 155, 255).getRGB());
-        offsetX += zTextWidth + 2;
-
-        Fonts.BOLD.draw(zValue, offsetX, textY + 3, 6, new Color(255, 255, 255, 255).getRGB());
-
-        if (showBps) {
-            float bpsBoxX = x + 12 + coordsWidth + 4;
-
-            Render2D.gradientRect(bpsBoxX, y + 3, bpsWidth, 20,
-                    new int[]{
-                            new Color(52, 52, 52, 255).getRGB(),
-                            new Color(22, 22, 22, 255).getRGB(),
-                            new Color(52, 52, 52, 255).getRGB(),
-                            new Color(22, 22, 22, 255).getRGB()
-                    },
-                    5);
-
-            Render2D.outline(bpsBoxX, y + 3, bpsWidth, 20, 0.35f, new Color(90, 90, 90, 255).getRGB(), 5);
-
-            Fonts.ICONSTYPETHO.draw("l", bpsBoxX + 5, textY + 0.5f, 11, new Color(255, 255, 255, 255).getRGB());
-
-            float bpsOffsetX = bpsBoxX + 20;
-
-            Fonts.TEST.draw("»", bpsOffsetX, textY + 1.5f, 8, new Color(155, 155, 155, 255).getRGB());
-            bpsOffsetX += 10;
-
-            Fonts.BOLD.draw(bpsValue, bpsOffsetX, textY + 3, 6, new Color(255, 255, 255, 255).getRGB());
-            bpsOffsetX += bpsValueWidth + 2;
-
-            Fonts.BOLD.draw(bpsText, bpsOffsetX, textY + 3, 6, new Color(155, 155, 155, 255).getRGB());
-        }
+        // BPS
+        Fonts.BOLD.draw(bps, curX, y + height / 2 - 3.5f, size, ColorUtil.applyAlpha(accent, alpha));
     }
 }

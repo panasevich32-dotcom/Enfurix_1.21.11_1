@@ -152,6 +152,14 @@ public class Render2D {
     }
 
     public static void gradientRect(float x, float y, float width, float height,
+                                    int color1, int color2, float radius) {
+        int[] colors = {color1, color1, color2, color2};
+        float[] radii = {radius, radius, radius, radius};
+        Initialization.getInstance().getManager().getRenderCore().getRectPipeline()
+                .drawRect(x, y, width, height, colors, radii);
+    }
+
+    public static void gradientRect(float x, float y, float width, float height,
                                     int[] colors, float radius) {
         float[] radii = {radius, radius, radius, radius};
         Initialization.getInstance().getManager().getRenderCore().getRectPipeline()
@@ -276,7 +284,7 @@ public class Render2D {
 
     public static void texture(Identifier id, float x, float y, float width, float height,
                                float u0, float v0, float u1, float v1, int color) {
-        texture(id, x, y, width, height, u0, v0, u1, v1, color, 1f, 0f);
+        texture(id, x, y, width, height, u0, v0, u1, v1, color, 0f, 0f);
     }
 
     public static void texture(Identifier id, float x, float y, float width, float height,
@@ -302,7 +310,7 @@ public class Render2D {
         float u1 = (u + regionWidth) / textureWidth;
         float v1 = (v + regionHeight) / textureHeight;
 
-        texture(id, x, y, width, height, u0, v0, u1, v1, color, 1f, 0f);
+        texture(id, x, y, width, height, u0, v0, u1, v1, color, 0f, 0f);
     }
 
     public static void drawTexture(DrawContext context, Identifier id,
@@ -325,7 +333,7 @@ public class Render2D {
     public static void drawSprite(Sprite sprite, float x, float y, float width, float height, int color, boolean pixelPerfect) {
         if (sprite == null || width == 0 || height == 0) return;
 
-        float smoothness = pixelPerfect ? 1f : 0f;
+        float smoothness = 0f;
         texture(sprite.getAtlasId(), x, y, width, height,
                 sprite.getMinU(), sprite.getMinV(),
                 sprite.getMaxU(), sprite.getMaxV(),

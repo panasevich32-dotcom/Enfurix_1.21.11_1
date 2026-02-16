@@ -2,16 +2,22 @@ package rich.screens.hud;
 
 import com.mojang.authlib.GameProfile;
 import net.minecraft.client.gui.DrawContext;
+import net.minecraft.client.gui.screen.ChatScreen;
+import net.minecraft.client.network.AbstractClientPlayerEntity;
 import net.minecraft.client.network.PlayerListEntry;
-import net.minecraft.entity.player.SkinTextures;
 import net.minecraft.scoreboard.Scoreboard;
 import net.minecraft.scoreboard.Team;
+import net.minecraft.text.MutableText;
+import net.minecraft.text.Text;
+import net.minecraft.util.Formatting;
 import net.minecraft.util.Identifier;
+import rich.client.draggables.HudOpacity;
 import rich.client.draggables.AbstractHudElement;
 import rich.util.ColorUtil;
+import rich.util.animations.Animation;
+import rich.util.animations.Decelerate;
 import rich.util.animations.Direction;
 import rich.util.render.Render2D;
-import rich.util.render.shader.Scissor;
 import rich.util.render.font.Fonts;
 
 import java.awt.*;
@@ -22,347 +28,307 @@ import java.util.regex.Pattern;
 public class Staff extends AbstractHudElement {
 
     private static final Pattern NAME_PATTERN = Pattern.compile("^\\w{3,16}$");
-    private static final Pattern DIGIT_ONLY_PATTERN = Pattern.compile("^\\d{1,4}$");
-    private static final Identifier STEVE_SKIN = Identifier.of("rich", "textures/entity/player/wide/steve.png");
+    private static final Identifier STEVE_SKIN = Identifier.of("minecraft", "textures/entity/player/wide/steve.png");
 
-    private static class StaffInfo {
-        String name;
-        GameProfile profile;
-        Identifier skin;
+    // Prefix mapping from old base
+    private static final Map<String, String> CHAR_TO_NAME = new HashMap<>();
+    private static final Map<String, Integer> PREFIX_COLORS = new HashMap<>();
 
-        StaffInfo(String name, GameProfile profile, Identifier skin) {
-            this.name = name;
-            this.profile = profile;
-            this.skin = skin;
-        }
+    static {
+        // Player ranks
+        CHAR_TO_NAME.put("\ua500", "player");
+        CHAR_TO_NAME.put("\ua504", "hero");
+        CHAR_TO_NAME.put("\ua508", "titan");
+        CHAR_TO_NAME.put("\ua512", "avenger");
+        CHAR_TO_NAME.put("\ua516", "overlord");
+        CHAR_TO_NAME.put("\ua520", "magister");
+        CHAR_TO_NAME.put("\ua524", "imperator");
+        CHAR_TO_NAME.put("\ua528", "dragon");
+        CHAR_TO_NAME.put("\ua532", "bull");
+        CHAR_TO_NAME.put("\ua552", "rabbit");
+        CHAR_TO_NAME.put("\ua536", "tiger");
+        CHAR_TO_NAME.put("\ua544", "dracula");
+        CHAR_TO_NAME.put("\ua556", "bunny");
+        CHAR_TO_NAME.put("\ua540", "hydra");
+        CHAR_TO_NAME.put("\ua548", "cobra");
+
+        // Staff ranks
+        CHAR_TO_NAME.put("\ua501", "media");
+        CHAR_TO_NAME.put("\ua505", "yt");
+        CHAR_TO_NAME.put("\ua560", "d.helper");
+        CHAR_TO_NAME.put("\ua509", "helper");
+        CHAR_TO_NAME.put("\ua513", "ml.moder");
+        CHAR_TO_NAME.put("\ua517", "moder");
+        CHAR_TO_NAME.put("\ua521", "moder+");
+        CHAR_TO_NAME.put("\ua525", "st.moder");
+        CHAR_TO_NAME.put("\ua529", "gl.moder");
+        CHAR_TO_NAME.put("\ua533", "ml.admin");
+        CHAR_TO_NAME.put("\ua537", "admin");
+
+        // Colors
+        PREFIX_COLORS.put("media", new Color(255, 0, 0, 255).getRGB());
+        PREFIX_COLORS.put("yt", new Color(255, 0, 0, 255).getRGB());
+        PREFIX_COLORS.put("d.helper", new Color(255, 255, 0, 255).getRGB());
+        PREFIX_COLORS.put("helper", new Color(255, 255, 0, 255).getRGB());
+        PREFIX_COLORS.put("ml.moder", new Color(0, 255, 255, 255).getRGB());
+        PREFIX_COLORS.put("moder", new Color(0, 0, 255, 255).getRGB());
+        PREFIX_COLORS.put("moder+", new Color(0, 0, 255, 255).getRGB());
+        PREFIX_COLORS.put("st.moder", new Color(128, 0, 128, 255).getRGB());
+        PREFIX_COLORS.put("gl.moder", new Color(128, 0, 128, 255).getRGB());
+        PREFIX_COLORS.put("ml.admin", new Color(0, 255, 255, 255).getRGB());
+        PREFIX_COLORS.put("admin", new Color(255, 0, 0, 255).getRGB());
+        PREFIX_COLORS.put("Vanish", new Color(255, 0, 0, 255).getRGB());
     }
 
-    private Map<String, StaffInfo> staffMap = new LinkedHashMap<>();
-    private Map<String, Float> staffAnimations = new LinkedHashMap<>();
-    private Set<String> activeStaffIds = new HashSet<>();
-    private Identifier cachedRandomSkin = null;
-    private boolean skinCached = false;
+    private final Map<PlayerListEntry, Animation> staffMap = new HashMap<>();
+    private final Set<String> notifiedPlayers = new HashSet<>();
 
-    private float animatedWidth = 80;
-    private float animatedHeight = 23;
-    private long lastUpdateTime = System.currentTimeMillis();
+    private long lastColorChange = 0;
+    private int currentColorIndex = 0;
 
-    private static final float ANIMATION_SPEED = 8.0f;
-    private static final float FACE_SIZE = 8f;
-    private static final float CIRCLE_SIZE = 5f;
+    // Glass settings
+    private int glassOpacity = 180;
+    private int glassStrength = 30;
+    private float blurQuality = 12f;
+    private int accentColor = 0xFF6A6AFF;
 
     public Staff() {
-        super("Staff", 300, 150, 80, 23, true);
-        stopAnimation();
+        super("Staff", 115, 40, 100, 50, true);
     }
 
     @Override
     public boolean visible() {
-        return !scaleAnimation.isFinished(Direction.BACKWARDS);
-    }
-
-    private Identifier getSkinFromEntry(PlayerListEntry entry) {
-        try {
-            SkinTextures skinTextures = entry.getSkinTextures();
-            if (skinTextures != null && skinTextures.body() != null) {
-                Identifier texturePath = skinTextures.body().texturePath();
-                if (texturePath != null) {
-                    return texturePath;
-                }
-            }
-        } catch (Exception ignored) {
-        }
-        return null;
-    }
-
-    private Identifier findRandomOnlineSkin() {
-        if (mc.player == null || mc.player.networkHandler == null) {
-            return STEVE_SKIN;
-        }
-
-        List<PlayerListEntry> players = new ArrayList<>(mc.player.networkHandler.getPlayerList());
-        Collections.shuffle(players);
-
-        for (PlayerListEntry entry : players) {
-            Identifier skin = getSkinFromEntry(entry);
-            if (skin != null) {
-                return skin;
-            }
-        }
-
-        return STEVE_SKIN;
-    }
-
-    private Identifier getCachedSkin() {
-        if (!skinCached || cachedRandomSkin == null) {
-            if (mc.player != null && mc.player.networkHandler != null) {
-                Identifier found = findRandomOnlineSkin();
-                if (found != null && !found.equals(STEVE_SKIN)) {
-                    cachedRandomSkin = found;
-                    skinCached = true;
-                } else if (cachedRandomSkin == null) {
-                    cachedRandomSkin = STEVE_SKIN;
-                }
-            } else {
-                cachedRandomSkin = STEVE_SKIN;
-            }
-        }
-        return cachedRandomSkin;
+        return !staffMap.isEmpty() || isChat(mc.currentScreen);
     }
 
     @Override
     public void tick() {
-        if (mc.player == null || mc.world == null) {
+        if (mc.world == null || mc.player == null || mc.getNetworkHandler() == null) {
             staffMap.clear();
-            activeStaffIds.clear();
-            cachedRandomSkin = null;
-            skinCached = false;
-            stopAnimation();
             return;
         }
 
-        String myName = mc.player.getName().getString();
-        activeStaffIds.clear();
-
+        Collection<PlayerListEntry> playerList = mc.getNetworkHandler().getPlayerList();
         Scoreboard scoreboard = mc.world.getScoreboard();
+        Set<String> addedNames = new HashSet<>();
+
+        // Handle chat preview
+        if (staffMap.isEmpty() && isChat(mc.currentScreen)) {
+            long currentTime = System.currentTimeMillis();
+            if (currentTime - lastColorChange >= 1000) {
+                currentColorIndex = (currentColorIndex + 1) % PREFIX_COLORS.size();
+                lastColorChange = System.currentTimeMillis();
+            }
+            return;
+        }
+
+        // Detect vanished staff from teams
         List<Team> teams = new ArrayList<>(scoreboard.getTeams());
         teams.sort(Comparator.comparing(Team::getName));
-
-        Collection<PlayerListEntry> online = mc.player.networkHandler.getPlayerList();
-        Set<String> onlineNames = new HashSet<>();
-        for (PlayerListEntry entry : online) {
-            if (entry.getProfile() != null && entry.getProfile().name() != null) {
-                onlineNames.add(entry.getProfile().name());
-            }
-        }
 
         for (Team team : teams) {
             Collection<String> members = team.getPlayerList();
             if (members.size() != 1) continue;
+
             String name = members.iterator().next();
             if (!NAME_PATTERN.matcher(name).matches()) continue;
-            if (name.equals(myName)) continue;
-            if (DIGIT_ONLY_PATTERN.matcher(name).matches()) continue;
+            if (addedNames.contains(name)) continue;
 
-            boolean isOnline = onlineNames.contains(name);
+            boolean isOnline = playerList.stream()
+                    .anyMatch(e -> e.getProfile() != null && name.equals(e.getProfile().name()));
+            if (isOnline) continue;
 
-            if (!isOnline) {
-                activeStaffIds.add(name);
+            // Check if already in staff map
+            if (staffMap.keySet().stream().anyMatch(e -> e.getProfile().name().equals(name))) continue;
 
-                if (!staffMap.containsKey(name)) {
-                    GameProfile fakeProfile = new GameProfile(UUID.randomUUID(), name);
-                    Identifier randomSkin = findRandomOnlineSkin();
-                    staffMap.put(name, new StaffInfo(name, fakeProfile, randomSkin));
-                }
+            // Extract prefix from team
+            String teamPrefix = team.getPrefix().getString();
+            String prefix = CHAR_TO_NAME.entrySet().stream()
+                    .filter(e -> teamPrefix.contains(e.getKey()))
+                    .map(Map.Entry::getValue)
+                    .findFirst()
+                    .orElse("");
 
-                if (!staffAnimations.containsKey(name)) {
-                    staffAnimations.put(name, 0f);
-                }
+            // Create display name
+            MutableText displayName = Text.empty();
+            displayName.append(Text.literal("[").formatted(Formatting.GRAY))
+                    .append(Text.literal(prefix.isEmpty() ? "V" : prefix).formatted(Formatting.RESET))
+                    .append(Text.literal("] ").formatted(Formatting.GRAY))
+                    .append(Text.literal(name).formatted(Formatting.GRAY));
+
+            // Create fake entry for vanished player
+            GameProfile fakeProfile = new GameProfile(UUID.randomUUID(), name);
+            PlayerListEntry fakeEntry = new PlayerListEntry(fakeProfile, mc.isInSingleplayer());
+            fakeEntry.setDisplayName(displayName);
+
+            staffMap.put(fakeEntry, new Decelerate().setMs(150).setValue(1));
+            addedNames.add(name);
+        }
+
+        // Remove players who are no longer vanished
+        staffMap.entrySet().removeIf(entry -> {
+            String name = entry.getKey().getProfile().name();
+            boolean inPlayerList = playerList.stream()
+                    .anyMatch(p -> p.getProfile().name().equals(name));
+            boolean inTeam = scoreboard.getTeams().stream()
+                    .flatMap(t -> t.getPlayerList().stream())
+                    .anyMatch(name::equals);
+
+            boolean shouldRemove = inPlayerList || !inTeam;
+
+            if (shouldRemove) {
+                entry.getValue().setDirection(Direction.BACKWARDS);
             }
-        }
 
-        boolean hasActiveStaff = !activeStaffIds.isEmpty() || !staffAnimations.isEmpty();
-        boolean inChat = isChat(mc.currentScreen);
-
-        if (hasActiveStaff || inChat) {
-            startAnimation();
-        } else {
-            stopAnimation();
-        }
-    }
-
-    private float lerp(float current, float target, float deltaTime) {
-        float factor = (float) (1.0 - Math.pow(0.001, deltaTime * ANIMATION_SPEED));
-        return current + (target - current) * factor;
+            return entry.getValue().isFinished(Direction.BACKWARDS);
+        });
     }
 
     @Override
     public void drawDraggable(DrawContext context, int alpha) {
         if (alpha <= 0) return;
+        // Apply global opacity
+        alpha = HudOpacity.applyGlobalOpacity(alpha);
+        // Apply global blur
+        float blurQuality = HudOpacity.getGlobalBlur();
 
-        float alphaFactor = alpha / 255.0f;
+        // Glass colors
+        int glassColor = ColorUtil.applyAlpha(new Color(16, 17, 18, 255).getRGB(), glassOpacity * alpha / 255);
+        int outlineColor = ColorUtil.applyAlpha(new Color(255, 255, 255, 80).getRGB(), (int)(glassStrength * 2.55f * alpha / 255));
+        int accent = ColorUtil.applyAlpha(accentColor, alpha);
 
-        long currentTime = System.currentTimeMillis();
-        float deltaTime = (currentTime - lastUpdateTime) / 1000.0f;
-        lastUpdateTime = currentTime;
-        deltaTime = Math.min(deltaTime, 0.1f);
+        long activeStaff = staffMap.entrySet().stream()
+                .filter(e -> !e.getValue().isFinished(Direction.BACKWARDS))
+                .count();
+        String staffCountText = String.valueOf(activeStaff);
+        float textWidth = Fonts.BOLD.getWidth(staffCountText, 6f);
+        float boxWidth = textWidth + 6;
 
-        List<String> toRemove = new ArrayList<>();
-        for (Map.Entry<String, Float> entry : staffAnimations.entrySet()) {
-            String id = entry.getKey();
-            float currentAnim = entry.getValue();
-            float targetAnim = activeStaffIds.contains(id) ? 1f : 0f;
-            float newAnim = lerp(currentAnim, targetAnim, deltaTime);
+        float headerHeight = 18f;
+        float listY = getY() + headerHeight;
+        float width = Math.max(100, getWidth());
 
-            if (Math.abs(newAnim - targetAnim) < 0.01f) {
-                newAnim = targetAnim;
+        // Header
+        Render2D.blur(getX(), getY(), width, headerHeight, blurQuality, 4, glassColor);
+        Render2D.rect(getX(), getY(), width, headerHeight, glassColor, 4, 0, 4, 0);
+        Render2D.outline(getX(), getY(), width, headerHeight, 0.5f, outlineColor, 4, 0, 4, 0);
+
+        // Active count
+        Fonts.BOLD.draw("Active:", getX() + width - boxWidth - 22, getY() + 7, 5f, ColorUtil.applyAlpha(0xFFAAAAAA, (int)(alpha * 0.7f)));
+        Fonts.BOLD.draw(staffCountText, getX() + width - boxWidth - 3, getY() + 7, 6f, accent);
+
+        // Divider
+        Render2D.rect(getX() + 18, getY() + 5, 0.5f, 6, ColorUtil.applyAlpha(0xFF666666, (int)(alpha * 0.5f)), 0);
+
+        // Calculate list height
+        float rowHeight = 12f;
+        float listHeight = (staffMap.isEmpty() && isChat(mc.currentScreen) ? 1 : staffMap.size()) * rowHeight + 4;
+
+        // List background
+        Render2D.blur(getX(), listY, width, listHeight, blurQuality, 4, glassColor);
+        Render2D.rect(getX(), listY, width, listHeight, glassColor, 0, 4, 0, 4);
+        Render2D.outline(getX(), listY, width, listHeight, 0.5f, outlineColor, 0, 4, 0, 4);
+
+        // Icon and title
+        Fonts.ICONS.draw("E", getX() + 5f, getY() + 6.5f, 7f, accent);
+        Fonts.BOLD.draw("Staff", getX() + 22, getY() + 6.5f, 6.5f, ColorUtil.applyAlpha(-1, alpha));
+
+        // Draw staff list
+        float currentY = listY + 4;
+        int maxWidth = 80;
+
+        Collection<PlayerListEntry> playerList = mc.getNetworkHandler() != null ?
+                mc.getNetworkHandler().getPlayerList() : Collections.emptyList();
+
+        if (staffMap.isEmpty() && isChat(mc.currentScreen)) {
+            // Example entry
+            String exampleName = "ExampleStaff";
+            String prefix = "Vanish";
+            int textColor = ColorUtil.applyAlpha(-1, alpha);
+            int prefixColor = PREFIX_COLORS.getOrDefault(prefix, new Color(225, 225, 255, 255).getRGB());
+            int prefixColorAlpha = ColorUtil.applyAlpha(prefixColor, alpha);
+
+            // Example face (use player skin or steve)
+            Identifier skin = STEVE_SKIN;
+            if (mc.player != null && mc.getNetworkHandler() != null) {
+                PlayerListEntry entry = mc.getNetworkHandler().getPlayerListEntry(mc.player.getUuid());
+                if (entry != null) {
+                    skin = entry.getSkinTextures().body().texturePath();
+                }
             }
+            Render2D.texture(skin, getX() + 4, currentY - 1, 9, 9,
+                    8f/64f, 8f/64f, 16f/64f, 16f/64f, textColor, 0, 2);
 
-            if (newAnim <= 0.01f && targetAnim == 0f) {
-                toRemove.add(id);
-            } else {
-                staffAnimations.put(id, newAnim);
-            }
-        }
-        for (String id : toRemove) {
-            staffAnimations.remove(id);
-            staffMap.remove(id);
-        }
+            Render2D.rect(getX() + 16, currentY, 0.5f, 7,
+                    ColorUtil.applyAlpha(0xFF666666, (int)(alpha * 0.5f)), 0);
 
-        float x = getX();
-        float y = getY();
+            Fonts.BOLD.draw(exampleName, getX() + 20, currentY + 1, 6f, textColor);
 
-        boolean hasAnimatingStaff = !staffAnimations.isEmpty();
-        boolean showExample = !hasAnimatingStaff && isChat(mc.currentScreen);
+            float prefixWidth = Fonts.BOLD.getWidth(prefix, 6f);
+            Fonts.BOLD.draw(prefix, getX() + width - prefixWidth - 8, currentY + 1, 6f, prefixColorAlpha);
 
-        int offset = 23;
-        float targetWidth = 80;
+            int rowWidth = (int)(Fonts.BOLD.getWidth(exampleName, 6f) + prefixWidth + 30);
+            maxWidth = Math.max(rowWidth, maxWidth);
+        } else {
+            for (Map.Entry<PlayerListEntry, Animation> staff : staffMap.entrySet()) {
+                PlayerListEntry player = staff.getKey();
+                if (player == null) continue;
 
-        if (showExample) {
-            offset += 11;
-            String name = "ExampleStaff";
-            float nameWidth = Fonts.BOLD.getWidth(name, 6);
-            targetWidth = Math.max(nameWidth + 55, targetWidth);
-        } else if (hasAnimatingStaff) {
-            for (Map.Entry<String, Float> entry : staffAnimations.entrySet()) {
-                String id = entry.getKey();
-                float animation = entry.getValue();
-                if (animation <= 0) continue;
+                String name = player.getProfile().name();
+                float animation = staff.getValue().getOutput().floatValue();
+                if (animation <= 0.01f) continue;
 
-                StaffInfo info = staffMap.get(id);
-                if (info == null) continue;
+                // Get visibility status
+                boolean isVisible = playerList.stream()
+                        .anyMatch(p -> p.getProfile().name().equals(name));
 
-                offset += (int) (animation * 11);
+                PlayerListEntry renderEntry = isVisible ?
+                        playerList.stream()
+                                .filter(p -> p.getProfile().name().equals(name))
+                                .findFirst()
+                                .orElse(player) : player;
 
-                float nameWidth = Fonts.BOLD.getWidth(info.name, 6);
-                targetWidth = Math.max(nameWidth + 55, targetWidth);
-            }
-        }
+                String displayName = renderEntry.getDisplayName() != null ?
+                        renderEntry.getDisplayName().getString() : name;
 
-        float targetHeight = offset + 2;
+                // Extract prefix
+                final String prefix = CHAR_TO_NAME.entrySet().stream()
+                        .filter(e -> displayName.contains(e.getKey()))
+                        .map(Map.Entry::getValue)
+                        .findFirst()
+                        .orElse("Vanish");
 
-        animatedWidth = lerp(animatedWidth, targetWidth, deltaTime);
-        animatedHeight = lerp(animatedHeight, targetHeight, deltaTime);
+                int prefixColor = PREFIX_COLORS.getOrDefault(prefix, new Color(255, 0, 0, 255).getRGB());
 
-        if (Math.abs(animatedWidth - targetWidth) < 0.3f) {
-            animatedWidth = targetWidth;
-        }
-        if (Math.abs(animatedHeight - targetHeight) < 0.3f) {
-            animatedHeight = targetHeight;
-        }
+                // Get skin
+                Identifier skinTexture = renderEntry.getSkinTextures().body().texturePath();
+                int textColor = ColorUtil.applyAlpha(-1, (int)(alpha * animation));
+                int prefixColorAlpha = ColorUtil.applyAlpha(prefixColor, (int)(alpha * animation));
 
-        setWidth((int) Math.ceil(animatedWidth));
-        setHeight((int) Math.ceil(animatedHeight));
+                // Draw face
+                Render2D.texture(skinTexture, getX() + 4, currentY - 1, 9, 9,
+                        8f/64f, 8f/64f, 16f/64f, 16f/64f, textColor, 0, 2);
 
-        float contentHeight = animatedHeight;
-        int bgAlpha = (int) (255 * alphaFactor);
+                // Divider
+                Render2D.rect(getX() + 16, currentY, 0.5f, 7,
+                        ColorUtil.applyAlpha(0xFF666666, (int)(alpha * animation * 0.5f)), 0);
 
-        if (contentHeight > 0) {
-            Render2D.gradientRect(x, y, getWidth(), contentHeight,
-                    new int[]{
-                            new Color(52, 52, 52, bgAlpha).getRGB(),
-                            new Color(32, 32, 32, bgAlpha).getRGB(),
-                            new Color(52, 52, 52, bgAlpha).getRGB(),
-                            new Color(32, 32, 32, bgAlpha).getRGB()
-                    },
-                    5);
-            Render2D.outline(x, y, getWidth(), contentHeight, 0.35f, new Color(90, 90, 90, bgAlpha).getRGB(), 5);
-        }
+                // Name
+                Fonts.BOLD.draw(name, getX() + 20, currentY + 1, 6f, textColor);
 
-        Scissor.enable(x, y, getWidth(), contentHeight, 2);
+                // Prefix
+                float prefixWidth = Fonts.BOLD.getWidth(prefix, 6f);
+                Fonts.BOLD.draw(prefix, getX() + width - prefixWidth - 8, currentY + 1, 6f, prefixColorAlpha);
 
-        Render2D.gradientRect(x + getWidth() - 18.5f, y + 5, 14, 12,
-                new int[]{
-                        new Color(52, 52, 52, bgAlpha).getRGB(),
-                        new Color(52, 52, 52, bgAlpha).getRGB(),
-                        new Color(52, 52, 52, bgAlpha).getRGB(),
-                        new Color(52, 52, 52, bgAlpha).getRGB()
-                },
-                3);
+                float nameWidth = Fonts.BOLD.getWidth(name, 6f);
+                int rowWidth = (int)(nameWidth + prefixWidth + 35);
+                maxWidth = Math.max(rowWidth, maxWidth);
 
-        Fonts.ICONS.draw("E", x + getWidth() - 15.5f, y + 7.5f, 8, new Color(165, 165, 165, bgAlpha).getRGB());
-        Fonts.BOLD.draw("Staff", x + 8, y + 6.5f, 6, new Color(255, 255, 255, bgAlpha).getRGB());
-
-        int moduleOffset = 23;
-
-        Identifier exampleSkin = getCachedSkin();
-
-        if (showExample) {
-            String name = "ExampleStaff";
-
-            float faceX = x + 8;
-            float faceY = y + moduleOffset - 2f;
-
-            drawFace(exampleSkin, faceX, faceY, bgAlpha);
-
-            float nameX = x + 8 + FACE_SIZE + 4;
-            Fonts.BOLD.draw(name, nameX, y + moduleOffset - 1.5f, 6, new Color(255, 255, 255, bgAlpha).getRGB());
-
-            float circleX = x + getWidth() - 14f;
-            float circleY = y + moduleOffset - 0.5f;
-
-            drawStatusCircle(circleX, circleY, bgAlpha);
-
-        } else if (hasAnimatingStaff) {
-            for (Map.Entry<String, Float> entry : staffAnimations.entrySet()) {
-                String id = entry.getKey();
-                float animation = entry.getValue();
-                if (animation <= 0) continue;
-
-                StaffInfo info = staffMap.get(id);
-                if (info == null) continue;
-
-                Identifier skinToUse = info.skin != null ? info.skin : STEVE_SKIN;
-
-                int textAlpha = (int) (255 * animation * alphaFactor);
-
-                float faceX = x + 8;
-                float faceY = y + moduleOffset - 2f;
-
-                drawFace(skinToUse, faceX, faceY, textAlpha);
-
-                float nameX = faceX + FACE_SIZE + 4;
-                Fonts.BOLD.draw(info.name, nameX, y + moduleOffset - 1.5f, 6, new Color(255, 255, 255, textAlpha).getRGB());
-
-                float circleX = x + getWidth() - 14f;
-                float circleY = y + moduleOffset - 0.5f;
-
-                drawStatusCircle(circleX, circleY, textAlpha);
-
-                moduleOffset += (int) (animation * 11);
+                currentY += rowHeight * animation;
             }
         }
 
-        Scissor.disable();
-    }
-
-    private void drawFace(Identifier skin, float faceX, float faceY, int alpha) {
-        int color = new Color(255, 255, 255, alpha).getRGB();
-
-        Render2D.texture(skin, faceX, faceY, FACE_SIZE, FACE_SIZE,
-                8f / 64f, 8f / 64f, 16f / 64f, 16f / 64f, color, 0, 2f);
-
-        float hatScale = 1.15f;
-        float hatSize = FACE_SIZE * hatScale;
-        float hatOffset = (hatSize - FACE_SIZE) / 2f;
-
-        Render2D.texture(skin, faceX - hatOffset, faceY - hatOffset, hatSize, hatSize,
-                40f / 64f, 8f / 64f, 48f / 64f, 16f / 64f, color, 0, 2f);
-
-        Render2D.blur(faceX, faceY, 1, 1, 0f, 0, ColorUtil.rgba(0, 0, 0, 0));
-    }
-
-    private void drawStatusCircle(float circleX, float circleY, int alpha) {
-        Render2D.gradientRect(circleX - 3, circleY - 2, 11, 9,
-                new int[]{
-                        new Color(52, 52, 52, alpha).getRGB(),
-                        new Color(52, 52, 52, alpha).getRGB(),
-                        new Color(52, 52, 52, alpha).getRGB(),
-                        new Color(52, 52, 52, alpha).getRGB()
-                },
-                3);
-
-        Render2D.outline(circleX - 3, circleY - 2, 11, 9, 0.35f, new Color(90, 90, 90, alpha).getRGB(), 3);
-        Render2D.rect(circleX, circleY, CIRCLE_SIZE, CIRCLE_SIZE, new Color(255, 80, 80, alpha).getRGB(), CIRCLE_SIZE / 2f);
+        setWidth(Math.max(100, maxWidth + 15));
+        setHeight((int)(listY + listHeight + 5 - getY()));
     }
 }

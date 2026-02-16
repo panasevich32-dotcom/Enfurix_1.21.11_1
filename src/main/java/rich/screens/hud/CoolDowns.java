@@ -4,6 +4,7 @@ import net.minecraft.client.gui.DrawContext;
 import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
+import net.minecraft.util.Identifier;
 import rich.client.draggables.AbstractHudElement;
 import rich.util.ColorUtil;
 import rich.util.animations.Direction;
@@ -278,33 +279,32 @@ public class CoolDowns extends AbstractHudElement {
         setHeight((int) Math.ceil(animatedHeight));
 
         float contentHeight = animatedHeight;
-        int bgAlpha = (int) (255 * alphaFactor);
+        int bgColor = ColorUtil.applyAlpha(0xFF191919, (int) (255 * 0.5f * alphaFactor));
+        int accent = ColorUtil.purpleBlue(5, 0);
 
         if (contentHeight > 0) {
-            Render2D.gradientRect(x, y, getWidth(), contentHeight,
-                    new int[]{
-                            new Color(52, 52, 52, bgAlpha).getRGB(),
-                            new Color(32, 32, 32, bgAlpha).getRGB(),
-                            new Color(52, 52, 52, bgAlpha).getRGB(),
-                            new Color(32, 32, 32, bgAlpha).getRGB()
-                    }, 5);
-            Render2D.outline(x, y, getWidth(), contentHeight, 0.35f, new Color(90, 90, 90, bgAlpha).getRGB(), 5);
+            Render2D.blur(x, y, getWidth(), contentHeight, 22, 4, bgColor);
         }
 
-        Scissor.enable(x, y, getWidth(), contentHeight, FORCED_GUI_SCALE);
+        float headerHeight = 19.0f;
+        Render2D.rect(x, y, getWidth(), headerHeight, ColorUtil.applyAlpha(0xFF191919, (int)(255 * 0.5f * alphaFactor)), 4, 4, 0, 0);
 
-        Render2D.gradientRect(x + getWidth() - 22.5f, y + 5, 14, 12,
-                new int[]{
-                        new Color(52, 52, 52, bgAlpha).getRGB(),
-                        new Color(52, 52, 52, bgAlpha).getRGB(),
-                        new Color(52, 52, 52, bgAlpha).getRGB(),
-                        new Color(52, 52, 52, bgAlpha).getRGB()
-                }, 3);
+        float iconSize = 8.5f;
+        float headerSpacing = 5f;
+        String title1 = "COOL";
+        String title2 = "DOWNS";
+        float title1W = Fonts.BOLD.getWidth(title1, 7.2f);
+        float title2W = Fonts.BOLD.getWidth(title2, 7.2f);
+        float totalHeaderW = iconSize + headerSpacing + title1W + title2W;
 
-        Fonts.ICONS.draw("D", x + getWidth() - 20f, y + 6.5f, 9, new Color(165, 165, 165, bgAlpha).getRGB());
-        Fonts.BOLD.draw("CoolDowns", x + 8, y + 6.5f, 6, new Color(255, 255, 255, bgAlpha).getRGB());
+        float startX = x + getWidth() / 2 - totalHeaderW / 2;
+        Render2D.texture(Identifier.of("rich", "images/elements/rich_logo.png"), startX, y + headerHeight / 2 - iconSize / 2, iconSize, iconSize, 0, 0, 1, 1, ColorUtil.applyAlpha(accent, (int)(255 * alphaFactor)), 0f, 0f);
+        Fonts.BOLD.draw(title1, startX + iconSize + headerSpacing, y + headerHeight / 2 - 3.5f, 7.2f, ColorUtil.applyAlpha(accent, (int)(255 * alphaFactor)));
+        Fonts.BOLD.draw(title2, startX + iconSize + headerSpacing + title1W, y + headerHeight / 2 - 3.5f, 7.2f, ColorUtil.applyAlpha(0xFFEEEEEE, (int)(255 * alphaFactor)));
 
-        int moduleOffset = 23;
+        Scissor.enable(x, y + headerHeight, getWidth(), contentHeight - headerHeight, FORCED_GUI_SCALE);
+
+        int moduleOffset = (int)headerHeight + 5;
         float timerBoxWidth = fixedTimerWidth + 4;
         float fixedTimerBoxX = x + getWidth() - timerBoxWidth - 9.5f;
 
@@ -313,18 +313,7 @@ public class CoolDowns extends AbstractHudElement {
             String name = "Example CoolDown";
             String duration = "0:00";
 
-            Render2D.gradientRect(fixedTimerBoxX + 1, y + moduleOffset - 1f, timerBoxWidth, 9,
-                    new int[]{
-                            new Color(52, 52, 52, bgAlpha).getRGB(),
-                            new Color(52, 52, 52, bgAlpha).getRGB(),
-                            new Color(52, 52, 52, bgAlpha).getRGB(),
-                            new Color(52, 52, 52, bgAlpha).getRGB()
-                    }, 3);
-
-            Render2D.blur(x, y, 1, 1, 0f, 0, blurTint);
-
-            Render2D.outline(fixedTimerBoxX + 1, y + moduleOffset - 1f, timerBoxWidth, 9, 0.05f,
-                    new Color(132, 132, 132, bgAlpha).getRGB(), 2);
+            Render2D.rect(fixedTimerBoxX + 1, y + moduleOffset - 1f, timerBoxWidth, 9, ColorUtil.applyAlpha(0xFF191919, (int) (255 * 0.35f * alphaFactor)), 2);
 
             float itemX = x + 8;
             float itemY = y + moduleOffset - 1f;
@@ -336,11 +325,11 @@ public class CoolDowns extends AbstractHudElement {
             }
 
             float nameX = x + 20;
-            Fonts.BOLD.draw(name, nameX, y + moduleOffset - 1f, 6, new Color(255, 255, 255, bgAlpha).getRGB());
+            Fonts.BOLD.draw(name, nameX, y + moduleOffset - 1f, 6, ColorUtil.applyAlpha(0xFFFFFFFF, (int)(255 * alphaFactor)));
 
             float durationWidth = Fonts.BOLD.getWidth(duration, 6);
             float durationX = fixedTimerBoxX + (timerBoxWidth - durationWidth) / 2;
-            Fonts.BOLD.draw(duration, durationX + 1, y + moduleOffset, 6, new Color(165, 165, 165, bgAlpha).getRGB());
+            Fonts.BOLD.draw(duration, durationX + 1, y + moduleOffset, 6, ColorUtil.applyAlpha(accent, (int)(255 * alphaFactor)));
         } else {
             for (Map.Entry<Item, Float> entry : cooldownAnimations.entrySet()) {
                 Item item = entry.getKey();
@@ -359,17 +348,7 @@ public class CoolDowns extends AbstractHudElement {
 
                 int textAlpha = (int) (255 * animation * alphaFactor);
 
-                Render2D.gradientRect(fixedTimerBoxX + 1, y + moduleOffset - 1f, timerBoxWidth, 9,
-                        new int[]{
-                                new Color(52, 52, 52, textAlpha).getRGB(),
-                                new Color(52, 52, 52, textAlpha).getRGB(),
-                                new Color(52, 52, 52, textAlpha).getRGB(),
-                                new Color(52, 52, 52, textAlpha).getRGB()
-                        }, 3);
-                Render2D.blur(x, y, 1, 1, 0f, 0, blurTint);
-
-                Render2D.outline(fixedTimerBoxX + 1, y + moduleOffset - 1f, timerBoxWidth, 9, 0.05f,
-                        new Color(132, 132, 132, textAlpha).getRGB(), 2);
+                Render2D.rect(fixedTimerBoxX + 1, y + moduleOffset - 1f, timerBoxWidth, 9, ColorUtil.applyAlpha(0xFF191919, (int) (0.35f * textAlpha)), 2);
 
                 float itemX = x + 8;
                 float itemY = y + moduleOffset - 1f;
@@ -381,11 +360,11 @@ public class CoolDowns extends AbstractHudElement {
                 }
 
                 float nameX = x + 20;
-                Fonts.BOLD.draw(name, nameX, y + moduleOffset - 0.5f, 6, new Color(255, 255, 255, textAlpha).getRGB());
+                Fonts.BOLD.draw(name, nameX, y + moduleOffset - 0.5f, 6, ColorUtil.applyAlpha(0xFFFFFFFF, textAlpha));
 
                 float durationWidth = Fonts.BOLD.getWidth(duration, 6);
                 float durationX = fixedTimerBoxX + (timerBoxWidth - durationWidth) / 2;
-                Fonts.BOLD.draw(duration, durationX + 1, y + moduleOffset, 6, new Color(165, 165, 165, textAlpha).getRGB());
+                Fonts.BOLD.draw(duration, durationX + 1, y + moduleOffset, 6, ColorUtil.applyAlpha(accent, textAlpha));
 
                 moduleOffset += (int) (animation * 11);
             }

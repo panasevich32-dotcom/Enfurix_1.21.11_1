@@ -23,10 +23,7 @@ import rich.util.timer.StopWatch;
 import rich.util.timer.TimerUtil;
 
 import java.time.Instant;
-import java.util.BitSet;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
+import java.util.*;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -52,6 +49,7 @@ public class AutoParser extends ModuleStructure {
     private int totalPages = 1;
     private String currentSearchItem = "";
     private String[] currentAutoBuyNames = new String[0];
+    private final List<AutoParserItems.ParserItemEntry> activeParserItems = new ArrayList<>();
     private final Map<String, Integer> lowestPricesFound = new HashMap<>();
 
     private int updatedCount = 0;
@@ -96,12 +94,6 @@ public class AutoParser extends ModuleStructure {
     }
 
     public void startParsing() {
-        List<AutoParserItems.ParserItemEntry> items = AutoParserItems.getItems();
-        if (items.isEmpty()) {
-            ChatMessage.autobuymessageError("Список предметов для парсинга пуст!");
-            return;
-        }
-
         if (state != ParserState.IDLE) {
             ChatMessage.autobuymessageWarning("AutoParser уже запущен!");
             return;
@@ -109,8 +101,32 @@ public class AutoParser extends ModuleStructure {
 
         fullReset();
 
+        List<AutoParserItems.ParserItemEntry> allItems = AutoParserItems.getItems();
+        List<AutoBuyableItem> enabledItems = autoBuyManager.getEnabledItems();
+
+        for (AutoParserItems.ParserItemEntry parserItem : allItems) {
+            boolean isEnabled = false;
+            for (String autoBuyName : parserItem.getAutoBuyNames()) {
+                for (AutoBuyableItem enabledItem : enabledItems) {
+                    if (enabledItem.getDisplayName().equalsIgnoreCase(autoBuyName)) {
+                        isEnabled = true;
+                        break;
+                    }
+                }
+                if (isEnabled) break;
+            }
+            if (isEnabled) {
+                activeParserItems.add(parserItem);
+            }
+        }
+
+        if (activeParserItems.isEmpty()) {
+            ChatMessage.autobuymessageError("Нет включенных предметов в Автобае для парсинга!");
+            return;
+        }
+
         ChatMessage.autobuymessageSuccess("§a══════ AutoParser ══════");
-        ChatMessage.autobuymessage("§7Предметов: §b" + items.size() + " §7| Скидка: §b" + discountPercent + "%");
+        ChatMessage.autobuymessage("§7Предметов для парсинга: §b" + activeParserItems.size() + " §7| Скидка: §b" + discountPercent + "%");
         ChatMessage.autobuymessageSuccess("§a════════════════════");
 
         prepareNextItem();
@@ -437,9 +453,7 @@ public class AutoParser extends ModuleStructure {
         retryCount = 0;
         waitAttempts = 0;
 
-        List<AutoParserItems.ParserItemEntry> items = AutoParserItems.getItems();
-
-        if (currentItemIndex >= items.size()) {
+        if (currentItemIndex >= activeParserItems.size()) {
             state = ParserState.FINISHED;
             return;
         }
@@ -460,8 +474,12 @@ public class AutoParser extends ModuleStructure {
     }
 
     private void prepareNextItem() {
-        List<AutoParserItems.ParserItemEntry> items = AutoParserItems.getItems();
-        AutoParserItems.ParserItemEntry entry = items.get(currentItemIndex);
+        if (currentItemIndex >= activeParserItems.size()) {
+            state = ParserState.FINISHED;
+            return;
+        }
+
+        AutoParserItems.ParserItemEntry entry = activeParserItems.get(currentItemIndex);
 
         currentSearchItem = entry.getSearchQuery();
         currentAutoBuyNames = entry.getAutoBuyNames();
@@ -477,7 +495,7 @@ public class AutoParser extends ModuleStructure {
             lowestPricesFound.put(name, Integer.MAX_VALUE);
         }
 
-        debug("§7[" + (currentItemIndex + 1) + "/" + items.size() + "] §b" + currentSearchItem);
+        debug("§7[" + (currentItemIndex + 1) + "/" + activeParserItems.size() + "] §b" + currentSearchItem);
 
         state = ParserState.CLOSING_SCREEN;
         actionTimer.resetCounter();
@@ -489,6 +507,7 @@ public class AutoParser extends ModuleStructure {
         totalPages = 1;
         currentSearchItem = "";
         currentAutoBuyNames = new String[0];
+        activeParserItems.clear();
         lowestPricesFound.clear();
         updatedCount = 0;
         skippedCount = 0;
@@ -617,7 +636,7 @@ public class AutoParser extends ModuleStructure {
     }
 
     public int getTotalItems() {
-        return AutoParserItems.getItems().size();
+        return activeParserItems.isEmpty() ? AutoParserItems.getItems().size() : activeParserItems.size();
     }
 
     public String getCurrentItem() {

@@ -11,6 +11,7 @@ base {
 }
 
 repositories {
+    mavenCentral()
     maven { url 'https://jitpack.io' }
     maven { url = 'https://maven.maxhenkel.de/repository/public' }
 }
@@ -29,6 +30,13 @@ dependencies {
     annotationProcessor 'org.projectlombok:lombok:1.18.30'
     modCompileOnly "de.maxhenkel.voicechat:voicechat-api:2.6.0"
     modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_version}"
+    
+    // Discord RPC - local jar
+    implementation files('libs/discord-rpc.jar')
+    
+    // JNA for Windows native API access
+    implementation 'net.java.dev.jna:jna:5.14.0'
+    implementation 'net.java.dev.jna:jna-platform:5.14.0'
 }
 
 processResources {

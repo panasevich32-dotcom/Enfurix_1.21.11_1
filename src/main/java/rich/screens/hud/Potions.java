@@ -2,15 +2,34 @@ package rich.screens.hud;
 
 import net.minecraft.client.gl.RenderPipelines;
 import net.minecraft.client.gui.DrawContext;
+import net.minecraft.client.gui.screen.ChatScreen;
+import net.minecraft.client.texture.Sprite;
+import net.minecraft.client.util.SpriteIdentifier;
+import net.minecraft.client.util.math.MatrixStack;
+import net.minecraft.component.DataComponentTypes;
+import net.minecraft.component.type.ContainerComponent;
+import net.minecraft.entity.ItemEntity;
 import net.minecraft.entity.effect.StatusEffect;
 import net.minecraft.entity.effect.StatusEffectInstance;
-import net.minecraft.registry.RegistryKey;
+import net.minecraft.entity.effect.StatusEffects;
+import net.minecraft.item.ItemStack;
+import net.minecraft.network.packet.s2c.play.EntityStatusEffectS2CPacket;
+import net.minecraft.network.packet.s2c.play.GameJoinS2CPacket;
+import net.minecraft.network.packet.s2c.play.PlayerRespawnS2CPacket;
+import net.minecraft.network.packet.s2c.play.RemoveEntityStatusEffectS2CPacket;
+import net.minecraft.registry.Registries;
 import net.minecraft.registry.entry.RegistryEntry;
+import net.minecraft.util.Formatting;
 import net.minecraft.util.Identifier;
+import rich.client.draggables.HudOpacity;
 import rich.client.draggables.AbstractHudElement;
+import rich.events.api.EventHandler;
+import rich.events.impl.PacketEvent;
+import rich.util.ColorUtil;
+import rich.util.animations.Animation;
+import rich.util.animations.Decelerate;
 import rich.util.animations.Direction;
 import rich.util.render.Render2D;
-import rich.util.render.shader.Scissor;
 import rich.util.render.font.Fonts;
 
 import java.awt.*;
@@ -19,379 +38,271 @@ import java.util.List;
 
 public class Potions extends AbstractHudElement {
 
-    private List<StatusEffectInstance> effectsList = new ArrayList<>();
-    private Map<String, Float> effectAnimations = new LinkedHashMap<>();
-    private Map<String, StatusEffectInstance> cachedEffects = new LinkedHashMap<>();
-    private Set<String> activeEffectIds = new HashSet<>();
+    private final List<Potion> list = new ArrayList<>();
 
-    private float animatedWidth = 80;
-    private float animatedHeight = 23;
-    private long lastUpdateTime = System.currentTimeMillis();
+    private static final RegistryEntry<StatusEffect>[] NEGATIVE_EFFECTS = new RegistryEntry[] {
+            StatusEffects.POISON, StatusEffects.WITHER, StatusEffects.NAUSEA, StatusEffects.BLINDNESS,
+            StatusEffects.HUNGER, StatusEffects.SLOWNESS, StatusEffects.MINING_FATIGUE, StatusEffects.INSTANT_DAMAGE,
+            StatusEffects.WEAKNESS, StatusEffects.LEVITATION, StatusEffects.UNLUCK, StatusEffects.BAD_OMEN
+    };
 
     private long lastEffectChange = 0;
-    private String currentRandomEffect = "speed";
+    private RegistryEntry<StatusEffect> currentRandomEffect = StatusEffects.SPEED;
 
-    private static final List<String> RANDOM_EFFECTS = List.of(
-            "speed", "slowness", "haste", "mining_fatigue", "strength",
-            "jump_boost", "regeneration", "resistance", "fire_resistance",
-            "water_breathing", "invisibility", "night_vision", "hunger",
-            "weakness", "poison", "wither", "health_boost", "absorption"
-    );
-
-    private static final float ANIMATION_SPEED = 8.0f;
-    private static final float ICON_SIZE = 9f;
-    private static final int BLINK_THRESHOLD_TICKS = 100;
+    // Glass settings
+    private int glassOpacity = 180;
+    private int glassStrength = 30;
+    private float blurQuality = 12f;
+    private float liquid = 0.5f;
+    private int accentColor = 0xFF6A6AFF;
 
     public Potions() {
-        super("Potions", 300, 100, 80, 23, true);
-        stopAnimation();
+        super("Potions", 200, 40, 100, 50, true);
     }
 
     @Override
     public boolean visible() {
-        return !scaleAnimation.isFinished(Direction.BACKWARDS);
+        return !list.isEmpty() || isChat(mc.currentScreen);
     }
 
     @Override
     public void tick() {
-        if (mc.player == null) {
-            effectsList = new ArrayList<>();
-            activeEffectIds.clear();
-            stopAnimation();
-            return;
-        }
+        list.removeIf(p -> p.anim.isFinished(Direction.BACKWARDS));
 
-        Collection<StatusEffectInstance> effects = mc.player.getStatusEffects();
-        effectsList = new ArrayList<>(effects.stream()
-                .filter(StatusEffectInstance::shouldShowIcon)
-                .toList());
-
-        activeEffectIds.clear();
-        for (StatusEffectInstance effect : effectsList) {
-            String id = getEffectId(effect);
-            activeEffectIds.add(id);
-            cachedEffects.put(id, effect);
-            if (!effectAnimations.containsKey(id)) {
-                effectAnimations.put(id, 0f);
-            }
-        }
-
-        boolean hasActiveEffects = !activeEffectIds.isEmpty() || !effectAnimations.isEmpty();
-        boolean inChat = isChat(mc.currentScreen);
-
-        if (hasActiveEffects || inChat) {
-            startAnimation();
-        } else {
-            stopAnimation();
-        }
-
-        if (effectsList.isEmpty() && inChat) {
+        // Random effect for chat preview
+        if (list.isEmpty() && isChat(mc.currentScreen)) {
             long currentTime = System.currentTimeMillis();
             if (currentTime - lastEffectChange >= 1000) {
-                currentRandomEffect = RANDOM_EFFECTS.get(new Random().nextInt(RANDOM_EFFECTS.size()));
-                lastEffectChange = currentTime;
+                List<RegistryEntry<StatusEffect>> effects = new ArrayList<>();
+                for (Identifier id : Registries.STATUS_EFFECT.getIds()) {
+                    Registries.STATUS_EFFECT.getEntry(id).ifPresent(effects::add);
+                }
+                if (!effects.isEmpty()) {
+                    currentRandomEffect = effects.get(new Random().nextInt(effects.size()));
+                    lastEffectChange = currentTime;
+                }
             }
         }
     }
 
-    private String getEffectId(StatusEffectInstance effect) {
-        return effect.getEffectType().getKey()
-                .map(key -> key.getValue().toString())
-                .orElse("unknown_" + effect.hashCode());
-    }
+    @EventHandler
+    public void onPacket(PacketEvent e) {
+        if (mc.player == null) return;
 
-    private float lerp(float current, float target, float deltaTime) {
-        float factor = (float) (1.0 - Math.pow(0.001, deltaTime * ANIMATION_SPEED));
-        return current + (target - current) * factor;
-    }
+        if (!e.isSend()) switch (e.getPacket()) {
+            case EntityStatusEffectS2CPacket effect -> {
+                if (effect.getEntityId() == mc.player.getId()) {
+                    RegistryEntry<StatusEffect> effectId = effect.getEffectId();
+                    // Remove existing effect of same type
+                    list.stream()
+                            .filter(p -> p.effect.getEffectType().getIdAsString().equals(effectId.getIdAsString()))
+                            .forEach(s -> s.anim.setDirection(Direction.BACKWARDS));
 
-    private String formatDuration(int ticks) {
-        if (ticks == -1) {
-            return "∞∞:∞∞";
+                    list.add(new Potion(
+                            new StatusEffectInstance(effectId, effect.getDuration(), effect.getAmplifier(),
+                                    effect.isAmbient(), effect.shouldShowParticles(), effect.shouldShowIcon()),
+                            new Decelerate().setMs(150).setValue(1.0F)
+                    ));
+                }
+            }
+            case RemoveEntityStatusEffectS2CPacket effect -> {
+                list.stream()
+                        .filter(s -> s.effect.getEffectType().getIdAsString().equals(effect.effect().getIdAsString()))
+                        .forEach(s -> s.anim.setDirection(Direction.BACKWARDS));
+            }
+            case PlayerRespawnS2CPacket p -> list.clear();
+            case GameJoinS2CPacket p -> list.clear();
+            default -> {}
         }
-        int totalSeconds = ticks / 20;
-        int minutes = totalSeconds / 60;
-        int seconds = totalSeconds % 60;
-        return String.format("%02d:%02d", minutes, seconds);
-    }
-
-    private String getEffectName(StatusEffectInstance effect) {
-        return effect.getEffectType().value().getName().getString();
-    }
-
-    private String getLevelText(int amplifier) {
-        if (amplifier <= 0) {
-            return "";
-        }
-        return "LVL " + (amplifier + 1);
-    }
-
-    private float getFullNameWidth(StatusEffectInstance effect) {
-        String name = getEffectName(effect);
-        int amplifier = effect.getAmplifier();
-        float nameWidth = Fonts.BOLD.getWidth(name, 6);
-        if (amplifier > 0) {
-            String levelText = getLevelText(amplifier);
-            float levelWidth = Fonts.REGULAR.getWidth(levelText, 6);
-            return nameWidth + 3 + levelWidth;
-        }
-        return nameWidth;
-    }
-
-    private Identifier getEffectTexture(RegistryEntry<StatusEffect> effect) {
-        return effect.getKey()
-                .map(RegistryKey::getValue)
-                .map(id -> id.withPrefixedPath("mob_effect/"))
-                .orElse(Identifier.ofVanilla("mob_effect/speed"));
-    }
-
-    private Identifier getRandomEffectTexture() {
-        return Identifier.ofVanilla("mob_effect/" + currentRandomEffect);
-    }
-
-    private int getBlinkAlpha(int duration, int baseAlpha) {
-        if (duration == -1 || duration > BLINK_THRESHOLD_TICKS) {
-            return baseAlpha;
-        }
-
-        long currentTime = System.currentTimeMillis();
-        double blinkSpeed = 0.008;
-        double blinkWave = Math.sin(currentTime * blinkSpeed);
-        float blinkFactor = (float) ((blinkWave + 1.0) / 2.0);
-
-        int minAlpha = Math.max(50, baseAlpha - 150);
-        return (int) (minAlpha + (baseAlpha - minAlpha) * (1.0f - blinkFactor));
     }
 
     @Override
     public void drawDraggable(DrawContext context, int alpha) {
-        if (alpha <= 0) return;
+        // Apply global opacity
+        alpha = HudOpacity.applyGlobalOpacity(alpha);
+        // Apply global blur
+        float blurQuality = HudOpacity.getGlobalBlur();
+//        MatrixStack matrix = context.getMatrices();
 
-        float alphaFactor = alpha / 255.0f;
+        // Glass colors
+        int glassColor = ColorUtil.applyAlpha(new Color(16, 17, 18, 255).getRGB(), glassOpacity * alpha / 255);
+        int outlineColor = ColorUtil.applyAlpha(new Color(255, 255, 255, 80).getRGB(), (int)(glassStrength * 2.55f * alpha / 255));
+        int accent = ColorUtil.applyAlpha(accentColor, alpha);
 
-        long currentTime = System.currentTimeMillis();
-        float deltaTime = (currentTime - lastUpdateTime) / 1000.0f;
-        lastUpdateTime = currentTime;
-        deltaTime = Math.min(deltaTime, 0.1f);
+        long activeEffects = list.stream()
+                .filter(p -> !p.anim.isFinished(Direction.BACKWARDS))
+                .count();
+        String effectCountText = String.valueOf(activeEffects);
+        float textWidth = Fonts.BOLD.getWidth(effectCountText, 6f);
+        float boxWidth = textWidth + 6;
 
-        List<String> toRemove = new ArrayList<>();
-        for (Map.Entry<String, Float> entry : effectAnimations.entrySet()) {
-            String id = entry.getKey();
-            float currentAnim = entry.getValue();
-            float targetAnim = activeEffectIds.contains(id) ? 1f : 0f;
-            float newAnim = lerp(currentAnim, targetAnim, deltaTime);
+        float headerHeight = 18f;
+        float listY = getY() + headerHeight;
+        float width = Math.max(100, getWidth());
 
-            if (Math.abs(newAnim - targetAnim) < 0.01f) {
-                newAnim = targetAnim;
-            }
+        // Header background
+        Render2D.blur(getX(), getY(), width, headerHeight, blurQuality, 4, glassColor);
+        Render2D.rect(getX(), getY(), width, headerHeight, glassColor, 4, 0, 4, 0);
+        Render2D.outline(getX(), getY(), width, headerHeight, 0.5f, outlineColor, 4, 0, 4, 0);
 
-            if (newAnim <= 0.01f && targetAnim == 0f) {
-                toRemove.add(id);
-            } else {
-                effectAnimations.put(id, newAnim);
-            }
-        }
-        for (String id : toRemove) {
-            effectAnimations.remove(id);
-            cachedEffects.remove(id);
-        }
+        // Active count
+        Fonts.BOLD.draw("Active:", getX() + width - boxWidth - 22, getY() + 7, 5f, ColorUtil.applyAlpha(0xFFAAAAAA, (int)(alpha * 0.7f)));
+        Fonts.BOLD.draw(effectCountText, getX() + width - boxWidth - 3, getY() + 7, 6f, accent);
 
-        float x = getX();
-        float y = getY();
+        // Divider
+        Render2D.rect(getX() + 18, getY() + 5, 0.5f, 6, ColorUtil.applyAlpha(0xFF666666, (int)(alpha * 0.5f)), 0);
 
-        boolean hasAnimatingEffects = !effectAnimations.isEmpty();
-        boolean showExample = !hasAnimatingEffects && isChat(mc.currentScreen);
+        // Calculate list height
+        float rowHeight = 11f;
+        float listHeight = (list.isEmpty() && isChat(mc.currentScreen) ? 1 : list.size()) * rowHeight + 4;
 
-        int offset = 23;
-        float targetWidth = 80;
+        // List background
+        Render2D.blur(getX(), listY, width, listHeight, blurQuality, 4, glassColor);
+        Render2D.rect(getX(), listY, width, listHeight, glassColor, 0, 4, 0, 4);
+        Render2D.outline(getX(), listY, width, listHeight, 0.5f, outlineColor, 0, 4, 0, 4);
 
-        String exampleTimer = "00:00";
+        // Icon and title
+        Fonts.ICONS.draw("C", getX() + 5f, getY() + 6.5f, 7f, accent);
+        Fonts.BOLD.draw(getName(), getX() + 22, getY() + 6.5f, 6.5f, ColorUtil.applyAlpha(-1, alpha));
 
-        if (showExample) {
+        // Draw effects
+        float centerX = getX() + width / 2.0F;
+        int offset = 6;
+        int maxWidth = 95;
+
+        float currentY = listY + 4;
+
+        if (list.isEmpty() && isChat(mc.currentScreen)) {
+            // Example entry
+            String name = "Example effect";
+            String duration = "**:**";
+            int textColor = ColorUtil.applyAlpha(-1, alpha);
+            int colorWithAlpha = ColorUtil.applyAlpha(-1, alpha);
+
+            // Draw effect icon
+            Fonts.ICONS.draw("C", getX() + 4, currentY - 1, 7f, accent);
+
+            // Divider
+            Render2D.rect(getX() + 16, currentY, 0.5f, 7, ColorUtil.applyAlpha(0xFF666666, (int)(alpha * 0.5f)), 0);
+
+            // Name
+            Fonts.BOLD.draw(name, getX() + 20, currentY + 1, 6f, colorWithAlpha);
+
+            // Duration
+            float durWidth = Fonts.BOLD.getWidth(duration, 6f);
+            Fonts.BOLD.draw(duration, getX() + width - durWidth - 8, currentY + 1, 6f, ColorUtil.applyAlpha(0xFFE1E1FF, alpha));
+
+            int width1 = (int) (Fonts.BOLD.getWidth(name, 6f) + durWidth + 30);
+            maxWidth = Math.max(width1, maxWidth);
             offset += 11;
-            String name = "Example Effect";
-            String levelText = "LVL";
-            float timerWidth = Fonts.BOLD.getWidth(exampleTimer, 6);
-            float nameWidth = Fonts.BOLD.getWidth(name, 6);
-            float levelWidth = Fonts.REGULAR.getWidth(levelText, 6);
-            targetWidth = Math.max(nameWidth + 3 + levelWidth + timerWidth + 60, targetWidth);
-        } else if (hasAnimatingEffects) {
-            for (Map.Entry<String, Float> entry : effectAnimations.entrySet()) {
-                String id = entry.getKey();
-                float animation = entry.getValue();
-                if (animation <= 0) continue;
-
-                StatusEffectInstance effect = cachedEffects.get(id);
-                if (effect == null) continue;
-
-                offset += (int) (animation * 11);
-
-                String timer = "" + formatDuration(effect.getDuration()) + "";
-                float timerWidth = Fonts.BOLD.getWidth(timer, 6);
-                float fullNameWidth = getFullNameWidth(effect);
-                targetWidth = Math.max(fullNameWidth + timerWidth + 60, targetWidth);
-            }
-        }
-
-        float targetHeight = offset + 2;
-
-        animatedWidth = lerp(animatedWidth, targetWidth, deltaTime);
-        animatedHeight = lerp(animatedHeight, targetHeight, deltaTime);
-
-        if (Math.abs(animatedWidth - targetWidth) < 0.3f) {
-            animatedWidth = targetWidth;
-        }
-        if (Math.abs(animatedHeight - targetHeight) < 0.3f) {
-            animatedHeight = targetHeight;
-        }
-
-        setWidth((int) Math.ceil(animatedWidth));
-        setHeight((int) Math.ceil(animatedHeight));
-
-        float contentHeight = animatedHeight;
-        int bgAlpha = (int) (255 * alphaFactor);
-
-        if (contentHeight > 0) {
-            Render2D.gradientRect(x, y, getWidth(), contentHeight,
-                    new int[]{
-                            new Color(52, 52, 52, bgAlpha).getRGB(),
-                            new Color(32, 32, 32, bgAlpha).getRGB(),
-                            new Color(52, 52, 52, bgAlpha).getRGB(),
-                            new Color(32, 32, 32, bgAlpha).getRGB()
-                    },
-                    5);
-            Render2D.outline(x, y, getWidth(), contentHeight, 0.35f, new Color(90, 90, 90, bgAlpha).getRGB(), 5);
-        }
-
-        Scissor.enable(x, y, getWidth(), contentHeight, 2);
-
-        int effectsCount = activeEffectIds.isEmpty() ? 1 : activeEffectIds.size();
-        String countText = String.valueOf(effectsCount);
-        float countTextWidth = Fonts.BOLD.getWidth(countText, 6);
-        float potionsTextWidth = Fonts.BOLD.getWidth("Potions", 6);
-
-        Render2D.gradientRect(x + getWidth() - countTextWidth - potionsTextWidth + 3, y + 5, 14, 12,
-                new int[]{
-                        new Color(52, 52, 52, bgAlpha).getRGB(),
-                        new Color(52, 52, 52, bgAlpha).getRGB(),
-                        new Color(52, 52, 52, bgAlpha).getRGB(),
-                        new Color(52, 52, 52, bgAlpha).getRGB()
-                },
-                3);
-
-        Fonts.HUD_ICONS.draw("f", x + getWidth() - countTextWidth - potionsTextWidth + 5, y + 6, 10, new Color(165, 165, 165, bgAlpha).getRGB());
-
-        Fonts.BOLD.draw("Potions", x + 8, y + 6.5f, 6, new Color(255, 255, 255, bgAlpha).getRGB());
-
-        int moduleOffset = 23;
-
-        if (showExample) {
-            String name = "Example Effect";
-            String levelText = "LVL";
-            String timer = "00:00";
-
-            float timerWidth = Fonts.BOLD.getWidth(timer, 6);
-            float timerBoxX = x + getWidth() - timerWidth - 11.5f;
-
-            Render2D.gradientRect(timerBoxX, y + moduleOffset - 2f, timerWidth + 4, 9,
-                    new int[]{
-                            new Color(52, 52, 52, bgAlpha).getRGB(),
-                            new Color(52, 52, 52, bgAlpha).getRGB(),
-                            new Color(52, 52, 52, bgAlpha).getRGB(),
-                            new Color(52, 52, 52, bgAlpha).getRGB()
-                    },
-                    3);
-
-            Render2D.outline(timerBoxX, y + moduleOffset - 2f, timerWidth + 4, 9, 0.05f,
-                    new Color(132, 132, 132, bgAlpha).getRGB(), 2);
-
-            Identifier randomTexture = getRandomEffectTexture();
-            float scale = ICON_SIZE / 18f;
-            float iconX = x + 8;
-            float iconY = y + moduleOffset - 2.5f;
-
-            context.getMatrices().pushMatrix();
-            context.getMatrices().translate(iconX, iconY);
-            context.getMatrices().scale(scale, scale);
-            context.drawGuiTexture(RenderPipelines.GUI_TEXTURED, randomTexture, 0, 0, 18, 18);
-            context.getMatrices().popMatrix();
-
-            float nameX = x + 20;
-            Fonts.BOLD.draw(name, nameX, y + moduleOffset - 1.5f, 6,
-                    new Color(255, 255, 255, bgAlpha).getRGB());
-
-            float nameWidth = Fonts.BOLD.getWidth(name, 6);
-
-            Fonts.TEST.draw(levelText, nameX + nameWidth + 2, y + moduleOffset - 0.5f, 5,
-                    new Color(155, 155, 155, bgAlpha).getRGB());
-
-            Fonts.BOLD.draw(timer, timerBoxX + 2, y + moduleOffset - 1, 6,
-                    new Color(165, 165, 165, bgAlpha).getRGB());
-        } else if (hasAnimatingEffects) {
-            for (Map.Entry<String, Float> entry : effectAnimations.entrySet()) {
-                String id = entry.getKey();
-                float animation = entry.getValue();
-                if (animation <= 0) continue;
-
-                StatusEffectInstance effect = cachedEffects.get(id);
-                if (effect == null) continue;
-
-                String name = getEffectName(effect);
+        } else {
+            for (Potion potion : list) {
+                StatusEffectInstance effect = potion.effect;
+                float animation = potion.anim.getOutput().floatValue();
                 int amplifier = effect.getAmplifier();
-                String levelText = getLevelText(amplifier);
-                String timer = "" + formatDuration(effect.getDuration()) + "";
+                String name = effect.getEffectType().value().getName().getString();
+                String duration = getDuration(effect);
+                String lvl = amplifier > 0 ? Formatting.RED + " " + (amplifier + 1) + Formatting.RESET : "";
+                boolean isBadEffect = isBadEffect(effect.getEffectType());
 
-                int duration = effect.getDuration();
+                int textColor = isBadEffect ? ColorUtil.rgba(255, 85, 75, 255) : -1;
+                int textAlpha = 255;
 
-                float timerWidth = Fonts.BOLD.getWidth(timer, 6);
-
-                int baseAlpha = (int) (255 * animation * alphaFactor);
-                int blinkAlpha = getBlinkAlpha(duration, baseAlpha);
-
-                int textColor = new Color(255, 255, 255, blinkAlpha).getRGB();
-                int levelColor = new Color(155, 155, 155, blinkAlpha).getRGB();
-                int timerColor = new Color(165, 165, 165, blinkAlpha).getRGB();
-
-                float timerBoxX = x + getWidth() - timerWidth - 11.5f;
-
-                Render2D.gradientRect(timerBoxX, y + moduleOffset - 2f, timerWidth + 4, 9,
-                        new int[]{
-                                new Color(52, 52, 52, blinkAlpha).getRGB(),
-                                new Color(52, 52, 52, blinkAlpha).getRGB(),
-                                new Color(52, 52, 52, blinkAlpha).getRGB(),
-                                new Color(52, 52, 52, blinkAlpha).getRGB()
-                        },
-                        3);
-
-                Render2D.outline(timerBoxX, y + moduleOffset - 2f, timerWidth + 4, 9, 0.05f,
-                        new Color(132, 132, 132, blinkAlpha).getRGB(), 2);
-
-                Identifier effectTexture = getEffectTexture(effect.getEffectType());
-                float scale = ICON_SIZE / 18f;
-                float iconX = x + 8;
-                float iconY = y + moduleOffset - 2.5f;
-
-                context.getMatrices().pushMatrix();
-                context.getMatrices().translate(iconX, iconY);
-                context.getMatrices().scale(scale, scale);
-                int iconColor = new Color(255, 255, 255, blinkAlpha).getRGB();
-                context.drawGuiTexture(RenderPipelines.GUI_TEXTURED, effectTexture, 0, 0, 18, 18, iconColor);
-                context.getMatrices().popMatrix();
-
-                float nameX = x + 20;
-                Fonts.BOLD.draw(name, nameX, y + moduleOffset - 1.5f, 6, textColor);
-
-                if (amplifier > 0) {
-                    float nameWidth = Fonts.BOLD.getWidth(name, 6);
-                    Fonts.TEST.draw(levelText, nameX + nameWidth + 2, y + moduleOffset - 0.5f, 5, levelColor);
+                // Blinking when low duration
+                if (effect.getDuration() <= 200 && effect.getDuration() > 0) {
+                    double output = 0.5 + 0.5 * Math.cos(2 * Math.PI * (System.currentTimeMillis() % 700) / 700.0);
+                    textAlpha = (int) (100 + (155 * output));
+                } else if (effect.getDuration() == 0) {
+                    textAlpha = 0;
                 }
 
-                Fonts.BOLD.draw(timer, timerBoxX + 2, y + moduleOffset - 1, 6, timerColor);
+                int colorWithAlpha = isBadEffect ?
+                        ColorUtil.applyAlpha(ColorUtil.rgba(255, 85, 75, textAlpha), (int)(alpha * animation)) :
+                        ColorUtil.applyAlpha(ColorUtil.applyAlpha(-1, textAlpha), (int)(alpha * animation));
 
-                moduleOffset += (int) (animation * 11);
+                int durationColor = ColorUtil.applyAlpha(0xFFE1E1FF, (int)(alpha * animation));
+
+                if (animation > 0.01f) {
+                    // Draw effect icon
+                    String effectIcon = getEffectIcon(effect.getEffectType());
+                    Fonts.ICONS.draw(effectIcon, getX() + 4, currentY - 1, 7f, colorWithAlpha);
+
+                    // Divider
+                    Render2D.rect(getX() + 16, currentY, 0.5f, 7,
+                            ColorUtil.applyAlpha(0xFF666666, (int)(alpha * animation * 0.5f)), 0);
+
+                    // Name
+                    Fonts.BOLD.draw(name, getX() + 20, currentY + 1, 6f, colorWithAlpha);
+
+                    // Level
+                    if (amplifier > 0) {
+                        String level = " " + (amplifier + 1);
+                        Fonts.BOLD.draw(level, getX() + 20 + Fonts.BOLD.getWidth(name, 6f), currentY + 1,
+                                6f, colorWithAlpha);
+                    }
+
+                    // Duration
+                    float durWidth = Fonts.BOLD.getWidth(duration, 6f);
+                    Fonts.BOLD.draw(duration, getX() + width - durWidth - 8, currentY + 1, 6f, durationColor);
+
+                    int rowWidth = (int) (Fonts.BOLD.getWidth(name + lvl + duration, 6f) + 30);
+                    maxWidth = Math.max(rowWidth, maxWidth);
+                }
+
+                currentY += rowHeight * animation;
+                offset += (int) (11 * animation);
             }
         }
 
-        Scissor.disable();
+        setWidth(Math.max(100, maxWidth));
+        setHeight(offset + 10);
     }
+
+    private String getDuration(StatusEffectInstance pe) {
+        int var1 = pe.getDuration();
+        int mins = var1 / 1200;
+        return pe.isInfinite() || mins > 60 ? "**:**" : mins + ":" + String.format("%02d", (var1 % 1200) / 20);
+    }
+
+    private boolean isBadEffect(RegistryEntry<StatusEffect> effect) {
+        for (RegistryEntry<StatusEffect> negativeEffect : NEGATIVE_EFFECTS) {
+            if (effect == negativeEffect) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private String getEffectIcon(RegistryEntry<StatusEffect> effect) {
+        return switch (effect.value()) {
+            case StatusEffect s when s == StatusEffects.SPEED.value() -> "H";
+            case StatusEffect s when s == StatusEffects.SLOWNESS.value() -> "I";
+            case StatusEffect s when s == StatusEffects.HASTE.value() -> "J";
+            case StatusEffect s when s == StatusEffects.MINING_FATIGUE.value() -> "K";
+            case StatusEffect s when s == StatusEffects.STRENGTH.value() -> "L";
+            case StatusEffect s when s == StatusEffects.INSTANT_HEALTH.value() -> "M";
+            case StatusEffect s when s == StatusEffects.INSTANT_DAMAGE.value() -> "N";
+            case StatusEffect s when s == StatusEffects.JUMP_BOOST.value() -> "O";
+            case StatusEffect s when s == StatusEffects.NAUSEA.value() -> "P";
+            case StatusEffect s when s == StatusEffects.REGENERATION.value() -> "Q";
+            case StatusEffect s when s == StatusEffects.RESISTANCE.value() -> "R";
+            case StatusEffect s when s == StatusEffects.FIRE_RESISTANCE.value() -> "S";
+            case StatusEffect s when s == StatusEffects.WATER_BREATHING.value() -> "T";
+            case StatusEffect s when s == StatusEffects.INVISIBILITY.value() -> "U";
+            case StatusEffect s when s == StatusEffects.BLINDNESS.value() -> "V";
+            case StatusEffect s when s == StatusEffects.NIGHT_VISION.value() -> "W";
+            case StatusEffect s when s == StatusEffects.HUNGER.value() -> "X";
+            case StatusEffect s when s == StatusEffects.WEAKNESS.value() -> "Y";
+            case StatusEffect s when s == StatusEffects.POISON.value() -> "Z";
+            case StatusEffect s when s == StatusEffects.WITHER.value() -> "a";
+            case StatusEffect s when s == StatusEffects.HEALTH_BOOST.value() -> "b";
+            case StatusEffect s when s == StatusEffects.ABSORPTION.value() -> "c";
+            case StatusEffect s when s == StatusEffects.SATURATION.value() -> "d";
+            case StatusEffect s when s == StatusEffects.LEVITATION.value() -> "O";
+            case StatusEffect s when s == StatusEffects.SLOW_FALLING.value() -> "O";
+            default -> "C";
+        };
+    }
+
+    private record Potion(StatusEffectInstance effect, Animation anim) {}
 }

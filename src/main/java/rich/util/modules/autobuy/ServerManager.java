@@ -35,19 +35,21 @@ public class ServerManager {
         }
         anarchyServers165.addAll(List.of("/an502", "/an503", "/an504", "/an505", "/an506", "/an507", "/an602"));
 
-        for (int i = 11; i <= 14; i++) {
+        for (int i = 11; i <= 19; i++) {
             anarchyServers214.add("/an" + i);
         }
-        for (int i = 21; i <= 27; i++) {
+        for (int i = 21; i <= 29; i++) {
             anarchyServers214.add("/an" + i);
         }
-        for (int i = 31; i <= 34; i++) {
+        for (int i = 31; i <= 39; i++) {
             anarchyServers214.add("/an" + i);
         }
-        for (int i = 51; i <= 53; i++) {
+        for (int i = 51; i <= 58; i++) {
             anarchyServers214.add("/an" + i);
         }
-        anarchyServers214.add("/an91");
+        for (int i = 91; i <= 92; i++) {
+            anarchyServers214.add("/an" + i);
+        }
     }
 
     public void resetTimers() {
@@ -129,7 +131,6 @@ public class ServerManager {
         if (newServer != null) {
             currentServer = newServer;
             player.networkHandler.sendChatCommand(newServer.substring(1));
-            networkManager.sendServerSwitch(newServer);
             waitingForServerLoad = true;
             serverSwitchCooldown.resetCounter();
         }

@@ -15,6 +15,7 @@ import rich.util.config.impl.ConfigPath;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -68,7 +69,7 @@ public class ConfigCommand extends Command {
                     Path newConfig = configDir.resolve(name + ".json");
                     ConfigSystem.getInstance().save();
                     Path currentConfig = ConfigPath.getConfigFile();
-                    Files.copy(currentConfig, newConfig);
+                    Files.copy(currentConfig, newConfig, StandardCopyOption.REPLACE_EXISTING);
                     logDirect(String.format("Конфигурация %s сохранена!", name));
                 } catch (Exception e) {
                     logDirect(String.format("Ошибка при сохранении конфига! Детали: %s", e.getMessage()), Formatting.RED);

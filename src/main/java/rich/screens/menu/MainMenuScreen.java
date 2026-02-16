@@ -35,6 +35,11 @@ public class MainMenuScreen extends Screen {
     private static final Identifier BACKGROUND_TEXTURE = Identifier.of("rich", "textures/menu/backmenu.png");
     private static final Identifier STEVE_SKIN = Identifier.of("minecraft", "textures/entity/player/wide/steve.png");
 
+    private static final Identifier ICON_SINGLE = Identifier.of("rich", "textures/menu/icons_new/single.png");
+    private static final Identifier ICON_MULTI = Identifier.of("rich", "textures/menu/icons_new/multi.png");
+    private static final Identifier ICON_SETTINGS = Identifier.of("rich", "textures/menu/icons_new/settings.png");
+    private static final Identifier ICON_QUIT = Identifier.of("rich", "textures/menu/icons_new/quit.png");
+
     private static final float FIXED_GUI_SCALE = 2.0f;
 
     private static final int BUTTON_SIZE = 42;
@@ -42,6 +47,7 @@ public class MainMenuScreen extends Screen {
     private static final float BLUR_RADIUS = 15f;
     private static final float OUTLINE_THICKNESS = 1f;
     private static final String[] BUTTON_ICONS = {"a", "b", "x", "s", "i"};
+    private static final Identifier[] BUTTON_TEXTURES = {ICON_SINGLE, ICON_MULTI, null, ICON_SETTINGS, ICON_QUIT};
 
     private static final float LEFT_PANEL_WIDTH = 100;
     private static final float LEFT_PANEL_TOP_HEIGHT = 100;
@@ -82,6 +88,10 @@ public class MainMenuScreen extends Screen {
     private boolean isUnlocked = false;
     private long unlockTime = 0L;
     private float unlockTextPulse = 0f;
+
+    private float dragStartY = -1f;
+    private float dragCurrentY = -1f;
+    private boolean isDragging = false;
 
     private float currentZoom = ZOOM_INITIAL;
     private float targetZoom = ZOOM_INITIAL;
@@ -306,10 +316,10 @@ public class MainMenuScreen extends Screen {
         hoveredButton = canInteractMain ? getHoveredButton(scaledMouseX, scaledMouseY, fixedWidth, fixedHeight, menuProgress) : -1;
         updateButtonAnimations(deltaTime);
 
-        Render2D.beginOverlay();
-
+        // Рисуем фон
         drawBackground(currentZoom);
 
+        // Рисуем контент
         if (mainAlpha > 0.01f) {
             renderMainMenuContent(fixedWidth, fixedHeight, scaledMouseX, scaledMouseY, menuProgress, mainAlpha, unlockTextAlpha, currentTime);
         }
@@ -317,14 +327,6 @@ public class MainMenuScreen extends Screen {
         if (altAlpha > 0.01f) {
             renderAltScreenContent(fixedWidth, fixedHeight, scaledMouseX, scaledMouseY, altAlpha, currentTime);
         }
-
-        Render2D.blur(scaledMouseX, scaledMouseY, 1, 1, BLUR_RADIUS, 1, new Color(128, 128, 128, 0).getRGB());
-
-        Fonts.TEST.drawCentered("Rich Client © All Rights Reserved", fixedWidth / 2f, fixedHeight - 6, 5f, new Color(128, 128, 128, 128).getRGB());
-
-        Render2D.blur(scaledMouseX, scaledMouseY, 1, 1, BLUR_RADIUS, 1, new Color(128, 128, 128, 0).getRGB());
-
-        Render2D.endOverlay();
     }
 
     private void renderMainMenuContent(int screenWidth, int screenHeight, float mouseX, float mouseY, float menuProgress, float alpha, float unlockTextAlpha, long currentTime) {
@@ -401,17 +403,20 @@ public class MainMenuScreen extends Screen {
         float centerX = screenWidth / 2f;
         float centerY = screenHeight / 2f;
 
-        String text = "Press any key to continue";
-        float fontSize = 14f;
+        String text = "Проведите вверх для продолжения / нажмите любую клавишу";
+        float fontSize = 12f;
         float pulse = (float) Math.sin(unlockTextPulse) * 0.15f + 0.85f;
         int textAlpha = (int) (opacity * 255 * pulse);
 
-        Fonts.REGULARNEW.drawCentered(text, centerX, centerY - 5, fontSize, withAlpha(0xFFFFFF, textAlpha));
+        float yOffset = isDragging ? Math.max(0, dragStartY - dragCurrentY) : 0;
+        float drawY = centerY - 5 - yOffset;
 
-        float arrowY = centerY + 25;
+        Fonts.REGULARNEW.drawCentered(text, centerX, drawY, fontSize, withAlpha(0xFFFFFF, textAlpha));
+
+        float arrowY = centerY + 25 - yOffset;
         float arrowBounce = (float) Math.sin(unlockTextPulse * 1.5f) * 3f;
         int arrowAlpha = (int) (opacity * 200 * pulse);
-        Fonts.REGULARNEW.drawCentered("▼", centerX, arrowY + arrowBounce, fontSize, withAlpha(0xFFFFFF, arrowAlpha));
+        Fonts.REGULARNEW.drawCentered("▲", centerX, arrowY + arrowBounce, fontSize, withAlpha(0xFFFFFF, arrowAlpha));
     }
 
     private void renderTime(float opacity, int screenWidth, int screenHeight, float menuProgress, float extraSlideOffset) {
@@ -421,17 +426,15 @@ public class MainMenuScreen extends Screen {
         float centerY = screenHeight / 2f - 55 + slideOffset;
 
         LocalTime now = LocalTime.now();
-        String timeText = now.format(DateTimeFormatter.ofPattern("HH:mm"));
+        String timeText = now.format(DateTimeFormatter.ofPattern("HH:mm:ss"));
 
         int textAlpha = (int) (opacity * 255);
-        float fontSize = 48f;
+        float fontSize = 40f;
         float textHeight = Fonts.BOLD.getHeight(fontSize);
 
         Fonts.BOLD.drawCentered(timeText, centerX, centerY - textHeight / 2f, fontSize, withAlpha(0xFFFFFF, textAlpha));
 
-        String dateText = java.time.LocalDate.now().format(
-                java.time.format.DateTimeFormatter.ofPattern("EEEE, MMMM d", java.util.Locale.ENGLISH)
-        );
+        String dateText = "часовой пояс МСК >3";
         int dateAlpha = (int) (opacity * 200);
         Fonts.BOLD.drawCentered(dateText, centerX, centerY + textHeight / 2f + 4, 12f, withAlpha(0xFFFFFF, dateAlpha));
     }
@@ -469,58 +472,33 @@ public class MainMenuScreen extends Screen {
         float drawY = centerY - halfSize;
         float radius = size / 2f;
 
-        int bgAlpha = (int) (opacity * 120);
-        int headerAlpha = (int) (opacity * (150 + hoverProgress * 50));
+        // Apply blur and frosted glass effect to ALL buttons
+        Render2D.blur(drawX, drawY, size, size, 25f, radius, withAlpha(0x000000, (int) (opacity * 255)));
+        Render2D.rect(drawX, drawY, size, size, withAlpha(0x000000, (int) (opacity * 110)), radius);
+        Render2D.rect(drawX, drawY, size, size, withAlpha(0xFFFFFF, (int) (opacity * 35)), radius);
+
         int outlineAlpha = (int) (opacity * (150 + hoverProgress * 80));
-        int blurAlpha = (int) (opacity * 80);
-
-        int bgTopLeft, bgTopRight, bgBottomLeft, bgBottomRight;
-        int outlineColor;
-        int iconColor;
-
-        if (index == 4) {
-            float redLerp = exitButtonRedProgress;
-            int rBg = (int) MathHelper.lerp(redLerp, 0x14, 0x2a);
-            int gBg = (int) MathHelper.lerp(redLerp, 0x17, 0x14);
-            int bBg = (int) MathHelper.lerp(redLerp, 0x1f, 0x14);
-
-            bgTopLeft = withAlpha((rBg << 16) | (gBg << 8) | bBg, headerAlpha);
-            bgTopRight = withAlpha((rBg + 4 << 16) | (gBg + 4 << 8) | bBg + 5, headerAlpha);
-            bgBottomLeft = withAlpha((rBg - 4 << 16) | (gBg - 4 << 8) | bBg - 5, headerAlpha);
-            bgBottomRight = withAlpha((rBg << 16) | (gBg << 8) | bBg, headerAlpha);
-
-            int outR = (int) MathHelper.lerp(redLerp, 0x25, 0x5a);
-            int outG = (int) MathHelper.lerp(redLerp, 0x2a, 0x3a);
-            int outB = (int) MathHelper.lerp(redLerp, 0x36, 0x3a);
-            outlineColor = withAlpha((outR << 16) | (outG << 8) | outB, outlineAlpha);
-
-            int iconR = 255;
-            int iconG = (int) MathHelper.lerp(redLerp, 255, 140);
-            int iconB = (int) MathHelper.lerp(redLerp, 255, 140);
-            iconColor = withAlpha((iconR << 16) | (iconG << 8) | iconB, (int) (opacity * 255));
-        } else {
-            bgTopLeft = withAlpha(0x14171f, headerAlpha);
-            bgTopRight = withAlpha(0x181b24, headerAlpha);
-            bgBottomLeft = withAlpha(0x10131a, headerAlpha);
-            bgBottomRight = withAlpha(0x14171f, headerAlpha);
-            outlineColor = withAlpha(0x252a36, outlineAlpha);
-            iconColor = withAlpha(0xFFFFFF, (int) (opacity * 255));
-        }
-
-        int blurTint = withAlpha(0x060810, blurAlpha);
-        Render2D.blur(drawX, drawY, size, size, BLUR_RADIUS, radius, blurTint);
-
-        int[] bgColors = {bgTopLeft, bgTopRight, bgBottomRight, bgBottomLeft};
-        Render2D.gradientRect(drawX, drawY, size, size, bgColors, radius);
-
+        int outlineColor = withAlpha(0x252a36, outlineAlpha);
         Render2D.outline(drawX, drawY, size, size, OUTLINE_THICKNESS, outlineColor, radius);
 
+        int iconColor = withAlpha(0xFFFFFFFF, (int) (opacity * 255));
         float iconSize = 17f * scaleVal;
-        String icon = BUTTON_ICONS[index];
-        float iconWidth = Fonts.MAINMENUSCREEN.getWidth(icon, iconSize);
-        float iconHeight = Fonts.MAINMENUSCREEN.getHeight(iconSize);
-
-        Fonts.MAINMENUSCREEN.draw(icon, centerX - iconWidth / 2f + 0.5f, centerY - iconHeight / 2f, iconSize, iconColor);
+        Identifier texture = BUTTON_TEXTURES[index];
+        if (texture != null) {
+            float texSize = 20f * scaleVal;
+            float texX = centerX - texSize / 2f;
+            float texY = centerY - texSize / 2f;
+            int texAlpha = (int) (opacity * 255);
+            int[] texColors = {withAlpha(0xFFFFFF, texAlpha), withAlpha(0xFFFFFF, texAlpha), withAlpha(0xFFFFFF, texAlpha), withAlpha(0xFFFFFF, texAlpha)};
+            float[] texRadii = {0, 0, 0, 0};
+            Initialization.getInstance().getManager().getRenderCore().getTexturePipeline()
+                    .drawTexture(texture, texX, texY, texSize, texSize, 0, 0, 1, 1, texColors, texRadii, 1f);
+        } else {
+            String icon = BUTTON_ICONS[index];
+            float iconWidth = Fonts.MAINMENUSCREEN.getWidth(icon, iconSize);
+            float iconHeight = Fonts.MAINMENUSCREEN.getHeight(iconSize);
+            Fonts.MAINMENUSCREEN.draw(icon, centerX - iconWidth / 2f + 0.5f, centerY - iconHeight / 2f, iconSize, iconColor);
+        }
     }
 
     private int getHoveredButton(float mouseX, float mouseY, int screenWidth, int screenHeight, float menuProgress) {
@@ -554,7 +532,9 @@ public class MainMenuScreen extends Screen {
 
         if (currentView == View.MAIN_MENU) {
             if (!isUnlocked) {
-                unlock();
+                dragStartY = scaledMouseY;
+                dragCurrentY = scaledMouseY;
+                isDragging = true;
                 return true;
             }
 
@@ -567,6 +547,29 @@ public class MainMenuScreen extends Screen {
         }
 
         return super.mouseClicked(click, doubled);
+    }
+
+    @Override
+    public boolean mouseReleased(Click click) {
+        if (isDragging) {
+            float dragDist = dragStartY - dragCurrentY;
+            if (dragDist > 50) {
+                unlock();
+            }
+            isDragging = false;
+            dragStartY = -1;
+            dragCurrentY = -1;
+            return true;
+        }
+        return super.mouseReleased(click);
+    }
+
+    @Override
+    public void mouseMoved(double mouseX, double mouseY) {
+        if (isDragging) {
+            dragCurrentY = toFixedCoord(mouseY);
+        }
+        super.mouseMoved(mouseX, mouseY);
     }
 
     private void handleMainMenuButtonClick(int index) {

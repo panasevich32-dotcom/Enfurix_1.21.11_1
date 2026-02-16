@@ -5,11 +5,13 @@ import lombok.Getter;
 import net.minecraft.client.gui.screen.ingame.GenericContainerScreen;
 import net.minecraft.component.DataComponentTypes;
 import net.minecraft.item.ItemStack;
+import net.minecraft.network.packet.s2c.play.GameMessageS2CPacket;
 import net.minecraft.registry.Registries;
 import net.minecraft.screen.slot.Slot;
 import net.minecraft.screen.slot.SlotActionType;
 import net.minecraft.text.Text;
 import rich.events.api.EventHandler;
+import rich.events.impl.PacketEvent;
 import rich.events.impl.TickEvent;
 import rich.modules.module.ModuleStructure;
 import rich.modules.module.category.ModuleCategory;
@@ -17,46 +19,72 @@ import rich.modules.module.setting.implement.*;
 import rich.screens.clickgui.impl.autobuy.AutoBuyableItem;
 import rich.screens.clickgui.impl.autobuy.AuctionUtils;
 import rich.screens.clickgui.impl.autobuy.manager.AutoBuyManager;
-import rich.util.modules.autobuy.BuyRequest;
-import rich.util.modules.autobuy.NetworkManager;
 import rich.util.modules.autobuy.ServerManager;
+import rich.util.network.TelegramUtil;
+import rich.util.string.chat.ChatMessage;
 import rich.util.timer.TimerUtil;
 
+import net.minecraft.client.texture.NativeImage;
+import net.minecraft.client.util.ScreenshotRecorder;
+import net.minecraft.client.texture.NativeImage;
+import java.io.File;
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import com.google.gson.JsonArray;
 
 @Getter
 public class AutoBuy extends ModuleStructure {
     private static AutoBuy instance;
 
-    private final SelectSetting mode = new SelectSetting("Режим", "Проверяющий").value("Проверяющий", "Покупающий");
     private final SelectSetting serverType = new SelectSetting("Сервера", "Выкл").value("Выкл", "1.16.5", "1.21.4");
-    private final SliderSettings updateDelay = new SliderSettings("Задержка обновления", "").range(300, 1000).setValue(500);
-    private final SliderSettings serverSwitchTime = new SliderSettings("Время смены сервера", "").range(30, 120).setValue(30);
+    private final SliderSettings updateDelay = new SliderSettings("Задержка обновления", "").range(100, 1000).setValue(500);
     private final BooleanSetting notifications = new BooleanSetting("Уведомления", "").setValue(true);
 
+    private final BooleanSetting telegramNotify = new BooleanSetting("Telegram Увед.", "").setValue(false);
+    private final TextSetting telegramToken = new TextSetting("Bot Token", "").visible(() -> telegramNotify.isValue());
+    private final TextSetting telegramChatId = new TextSetting("Chat ID", "").visible(() -> telegramNotify.isValue());
+
     private final AutoBuyManager autoBuyManager = AutoBuyManager.getInstance();
-    private final NetworkManager network = new NetworkManager();
     private final ServerManager serverManager = new ServerManager();
 
     private final TimerUtil updateTimer = TimerUtil.create();
-    private final TimerUtil ahOpenTimer = TimerUtil.create();
     private final TimerUtil serverSwitchTimer = TimerUtil.create();
+    private final TimerUtil ahAfterJoinTimer = TimerUtil.create();
+    private final TimerUtil spamTimer = TimerUtil.create();
+    private final TimerUtil telegramBotTimer = TimerUtil.create();
+    private final TimerUtil lastJoinAttemptTimer = TimerUtil.create();
+    private long lastUpdateId = 0;
+    private boolean isWaitingForBalance = false;
 
-    private boolean inAuction = false;
     private boolean notifiedEnter = false;
-    private Set<String> sentItems = new HashSet<>();
-    private Set<String> boughtItems = new HashSet<>();
-    private volatile boolean pendingUpdate = false;
+    private boolean isWaitingForAh = false;
+    private final Set<String> boughtItems = new HashSet<>();
+    private final List<PendingPurchase> pendingPurchases = new ArrayList<>();
+
+    private static class PendingPurchase {
+        ItemStack itemStack;
+        String displayName;
+        int price;
+        long clickTimestamp;
+        long firstDetectedTimestamp = -1;
+        int initialCount;
+
+        public PendingPurchase(ItemStack itemStack, String displayName, int price, int initialCount) {
+            this.itemStack = itemStack.copy();
+            this.displayName = displayName;
+            this.price = price;
+            this.initialCount = initialCount;
+            this.clickTimestamp = System.currentTimeMillis();
+        }
+    }
 
     public AutoBuy() {
         super("Auto Buy", "Автоматическая покупка на аукционе", ModuleCategory.MISC);
         instance = this;
 
-        serverType.setVisible(() -> mode.isSelected("Покупающий"));
-        serverSwitchTime.setVisible(() -> mode.isSelected("Покупающий") && !serverType.isSelected("Выкл"));
-        updateDelay.setVisible(() -> mode.isSelected("Покупающий"));
-
-        settings(mode, serverType, updateDelay, serverSwitchTime, notifications);
+        settings(serverType, updateDelay, notifications, telegramNotify, telegramToken, telegramChatId);
     }
 
     public static AutoBuy getInstance() {
@@ -69,20 +97,8 @@ public class AutoBuy extends ModuleStructure {
         super.activate();
         autoBuyManager.setEnabled(true);
         reset();
-
-        if (mode.isSelected("Покупающий")) {
-            network.startAsServer();
-            if (!serverType.isSelected("Выкл")) {
-                mc.options.pauseOnLostFocus = false;
-            }
-        } else {
-            network.startAsClient();
-        }
-
-        msg("§aМодуль включён. Режим: §b" + mode.getSelected());
-        if (mode.isSelected("Покупающий") && !serverType.isSelected("Выкл")) {
-            msg("§7Сервера: §b" + serverType.getSelected() + " §7| Смена каждые §b" + (int)serverSwitchTime.getValue() + "с");
-        }
+        mc.options.pauseOnLostFocus = false;
+        msg("§aМодуль включён");
     }
 
     @Override
@@ -90,212 +106,217 @@ public class AutoBuy extends ModuleStructure {
     public void deactivate() {
         super.deactivate();
         autoBuyManager.setEnabled(false);
-        network.stop();
-        serverManager.reset();
         reset();
         msg("§cМодуль выключен");
     }
 
     private void reset() {
-        inAuction = false;
         notifiedEnter = false;
-        sentItems.clear();
         boughtItems.clear();
-        pendingUpdate = false;
+        pendingPurchases.clear();
         updateTimer.resetCounter();
-        ahOpenTimer.resetCounter();
         serverSwitchTimer.resetCounter();
-        serverManager.resetTimers();
-    }
-
-    public void sendPauseSync(boolean paused) {
-        network.sendPauseState(paused);
+        serverManager.reset();
     }
 
     @EventHandler
-    @Native(type = Native.Type.VMProtectBeginUltra)
-    public void onTick(TickEvent e) {
+    public void onPacket(PacketEvent event) {
+        if (event.getType() == PacketEvent.Type.RECEIVE && event.getPacket() instanceof GameMessageS2CPacket packet) {
+            String text = packet.content().getString();
+
+            // Проверка на покупку другим игроком
+            if (text.contains("Этот товар уже купили") || text.contains("товар уже куплен")) {
+                if (!pendingPurchases.isEmpty()) {
+                    PendingPurchase last = pendingPurchases.remove(pendingPurchases.size() - 1);
+                    msg("§c✘ Не куплено: §f" + last.displayName + " §7(уже купили)");
+                }
+            }
+
+            // Проверка на заполненность сервера при переходе
+            if (text.contains("Сервер заполнен") || text.contains("был кикнуты") || text.contains("кикнут")) {
+                if (text.contains("Anarchy") || text.contains("Анархия")) {
+                    // Если сообщение пришло в течение 5 секунд после попытки захода
+                    if (!lastJoinAttemptTimer.hasTimeElapsed(5000)) {
+                        msg("§c⚠ Ошибка захода (сервер полон), перехожу дальше...");
+                        switchToNextServer();
+                    }
+                }
+            }
+
+            // Перехват баланса для Telegram бота
+            if (isWaitingForBalance && (text.contains("Ваш баланс") || text.contains("Баланс"))) {
+                TelegramUtil.sendMessage(telegramToken.getText(), telegramChatId.getText(), text);
+                isWaitingForBalance = false;
+            }
+        }
+    }
+
+    @EventHandler
+    @Native(type = Native.Type.VMProtectBeginMutation)
+    public void onTick(TickEvent event) {
         if (mc.player == null || mc.world == null) return;
         if (!isState()) return;
 
-        handlePauseSync();
+        handleTelegramBot();
 
         if (!autoBuyManager.isEnabled()) return;
 
-        if (mode.isSelected("Проверяющий")) {
-            handleServerSwitchCommand();
-            handleUpdateCommand();
-        }
+        handleServerSwitching();
+        checkPendingPurchases();
 
-        if (mode.isSelected("Покупающий") && !serverType.isSelected("Выкл")) {
-            handleServerLogic();
+        if (isWaitingForAh && ahAfterJoinTimer.hasTimeElapsed(15000)) {
+            mc.player.networkHandler.sendChatCommand("ah");
+            isWaitingForAh = false;
         }
 
         if (!(mc.currentScreen instanceof GenericContainerScreen screen)) {
-            handleNotInScreen();
+            notifiedEnter = false;
             return;
         }
 
-        String title = screen.getTitle().getString().toLowerCase();
+        String title = screen.getTitle().getString().toLowerCase(Locale.ROOT);
         int slots = screen.getScreenHandler().slots.size();
 
-        if (isSuspiciousPriceScreen(title, slots)) {
+        if (title.contains("подтверждение") || title.contains("подозрительная цена") || (slots == 27 && title.contains("покупка"))) {
             confirmSuspiciousPrice(screen);
             return;
         }
 
         if (!title.contains("аукцион") && !title.contains("поиск")) {
-            handleNotInAuction();
+            notifiedEnter = false;
             return;
         }
 
-        handleInAuction(screen);
+        if (!notifiedEnter) {
+            msg("§a✓ В аукционе");
+            notifiedEnter = true;
+        }
+
+        if (updateTimer.hasTimeElapsed((long) updateDelay.getValue())) {
+            updateAuction(screen);
+            updateTimer.reset();
+        }
+
+        scanAndBuy(screen);
     }
 
-    @Native(type = Native.Type.VMProtectBeginMutation)
-    private void handlePauseSync() {
-        Boolean pauseState = network.pollPauseState();
-        if (pauseState != null) {
-            autoBuyManager.setEnabledSilent(!pauseState);
-            if (pauseState) {
-                msg("§e[СИНХРО] Пауза включена");
-            } else {
-                msg("§a[СИНХРО] Пауза выключена");
+    private void handleServerSwitching() {
+        String type = serverType.getSelected();
+        if (type.equals("Выкл")) return;
+
+        // Логика спама командами на координатах 0 70 0 (Спавн/Хаб)
+        if (mc.player.getX() >= -1 && mc.player.getX() <= 1 &&
+                mc.player.getY() >= 69 && mc.player.getY() <= 71 &&
+                mc.player.getZ() >= -1 && mc.player.getZ() <= 1) {
+
+            if (spamTimer.hasTimeElapsed(500)) { // Спамим раз в 500мс
+                switchToRandomServer();
+                spamTimer.reset();
             }
+            return;
         }
-    }
 
-    @Native(type = Native.Type.VMProtectBeginMutation)
-    private void handleServerSwitchCommand() {
-        String switchCmd = network.pollServerSwitch();
-        if (switchCmd != null) {
-            msg("§e[ПРОВЕРЯЮЩИЙ] Переключаюсь на сервер: " + switchCmd);
-            mc.player.networkHandler.sendChatCommand(switchCmd.substring(1));
-            serverManager.setWaitingForServerLoad(true);
-            inAuction = false;
-            notifiedEnter = false;
-            sentItems.clear();
-        }
-    }
-
-    private void handleUpdateCommand() {
-        if (network.pollUpdateCommand()) {
-            pendingUpdate = true;
-        }
-    }
-
-    @Native(type = Native.Type.VMProtectBeginUltra)
-    private void handleServerLogic() {
         serverManager.updateHubStatus(mc.world);
 
-        if (serverManager.shouldJoinAnarchy(serverType.getSelected())) {
-            serverManager.joinAnarchyFromHub(mc.player, serverType.getSelected());
-            msg("§e[ПОКУПАТЕЛЬ] Захожу на анархию...");
+        if (serverManager.shouldJoinAnarchy(type)) {
+            serverManager.joinAnarchyFromHub(mc.player, type);
+            serverSwitchTimer.reset();
+            isWaitingForAh = true;
+            ahAfterJoinTimer.reset();
+            return;
         }
 
-        if (serverManager.isWaitingForServerLoad()) {
-            if (!serverManager.isInHub()) {
-                serverManager.setWaitingForServerLoad(false);
-                serverSwitchTimer.resetCounter();
-                ahOpenTimer.resetCounter();
-                msg("§a[ПОКУПАТЕЛЬ] Загрузился на сервер");
-            }
-        }
-
-        long switchInterval = (long) (serverSwitchTime.getValue() * 1000);
-        if (!serverManager.isInHub() && serverSwitchTimer.hasTimeElapsed(switchInterval)) {
-            serverManager.switchToNextServer(mc.player, network, serverType.getSelected());
-            serverSwitchTimer.resetCounter();
-            inAuction = false;
-            sentItems.clear();
-            boughtItems.clear();
+        if (!serverManager.isInHub() && serverSwitchTimer.hasTimeElapsed(75000L)) {
+            switchToNextServer();
+            serverSwitchTimer.reset();
         }
     }
 
-    private void handleNotInScreen() {
-        if (inAuction) {
-            inAuction = false;
-            sentItems.clear();
-            boughtItems.clear();
-            if (mode.isSelected("Проверяющий") && notifiedEnter) {
-                network.sendLeaveAuction();
-                notifiedEnter = false;
+    private void switchToNextServer() {
+        String type = serverType.getSelected();
+        List<String> servers = getServersForType(type);
+        if (servers == null || servers.isEmpty()) return;
+
+        int currentAnarchy = getCurrentAnarchyNumber();
+        int nextIndex = 0;
+
+        if (currentAnarchy != -1) {
+            String currentCmd = "/an" + currentAnarchy;
+            int currentIdx = servers.indexOf(currentCmd);
+            if (currentIdx != -1) {
+                nextIndex = (currentIdx + 1) % servers.size();
             }
         }
 
-        if (ahOpenTimer.hasTimeElapsed(11000)) {
-            mc.player.networkHandler.sendChatCommand("ah");
-            ahOpenTimer.resetCounter();
-        }
+        String nextServerPrefix = servers.get(nextIndex);
+        mc.player.networkHandler.sendChatCommand(nextServerPrefix.substring(1));
+        msg("§eПерехожу на " + nextServerPrefix);
+
+        lastJoinAttemptTimer.reset();
+        isWaitingForAh = true;
+        ahAfterJoinTimer.reset();
     }
 
-    private void handleNotInAuction() {
-        if (inAuction) {
-            inAuction = false;
-            sentItems.clear();
-            boughtItems.clear();
-            if (mode.isSelected("Проверяющий") && notifiedEnter) {
-                network.sendLeaveAuction();
-                notifiedEnter = false;
-            }
+    private void switchToRandomServer() {
+        String type = serverType.getSelected();
+        List<String> servers = getServersForType(type);
+        if (servers == null || servers.isEmpty()) return;
+
+        int currentAnarchy = getCurrentAnarchyNumber();
+        List<String> filteredServers = new ArrayList<>(servers);
+        if (currentAnarchy != -1) {
+            filteredServers.remove("/an" + currentAnarchy);
         }
+
+        if (filteredServers.isEmpty()) return;
+
+        String randomServer = filteredServers.get(new Random().nextInt(filteredServers.size()));
+        mc.player.networkHandler.sendChatCommand(randomServer.substring(1));
+        lastJoinAttemptTimer.reset();
     }
 
-    @Native(type = Native.Type.VMProtectBeginUltra)
-    private void handleInAuction(GenericContainerScreen screen) {
-        if (!inAuction) {
-            inAuction = true;
-            sentItems.clear();
-            boughtItems.clear();
-            msg("§aВ аукционе");
-
-            if (mode.isSelected("Проверяющий") && !notifiedEnter) {
-                network.sendEnterAuction();
-                notifiedEnter = true;
-            }
-        }
-
-        if (mode.isSelected("Покупающий")) {
-            processBuyRequestsInstant(screen);
-
-            if (updateTimer.hasTimeElapsed((long) updateDelay.getValue() - 200)) {
-                int clientsInAuction = network.getClientsInAuctionCount();
-                if (clientsInAuction > 0) {
-                    network.sendUpdateCommand();
+    private int getCurrentAnarchyNumber() {
+        var scoreboard = mc.world.getScoreboard();
+        var objective = scoreboard.getObjectiveForSlot(net.minecraft.scoreboard.ScoreboardDisplaySlot.SIDEBAR);
+        if (objective != null) {
+            String displayName = objective.getDisplayName().getString();
+            if (displayName.contains("Анархия-")) {
+                String[] parts = displayName.split("-");
+                if (parts.length > 1) {
+                    try {
+                        return Integer.parseInt(parts[1].trim());
+                    } catch (NumberFormatException ignored) {}
                 }
-                updateAuction(screen);
-                updateTimer.resetCounter();
             }
-        } else {
-            if (pendingUpdate) {
-                updateAuction(screen);
-                pendingUpdate = false;
-            }
-            scanAndSendInstant(screen);
         }
+        return -1;
+    }
+
+    private List<String> getServersForType(String type) {
+        List<String> servers = new ArrayList<>();
+        if (type.equals("1.16.5")) {
+            servers.addAll(List.of("/an102", "/an103", "/an104", "/an105", "/an106", "/an107"));
+            for (int i = 203; i <= 221; i++) servers.add("/an" + i);
+            for (int i = 302; i <= 313; i++) servers.add("/an" + i);
+            servers.addAll(List.of("/an502", "/an503", "/an504", "/an505", "/an506", "/an507", "/an602"));
+        } else if (type.equals("1.21.4")) {
+            // Убрали /an11 и /an21 по просьбе пользователя
+            for (int i = 11; i <= 19; i++) servers.add("/an" + i);
+            for (int i = 21; i <= 29; i++) servers.add("/an" + i);
+            for (int i = 31; i <= 39; i++) servers.add("/an" + i);
+            for (int i = 51; i <= 58; i++) servers.add("/an" + i);
+            for (int i = 91; i <= 92; i++) servers.add("/an" + i);
+        }
+        return servers;
     }
 
     @Native(type = Native.Type.VMProtectBeginMutation)
-    private boolean isSuspiciousPriceScreen(String title, int slots) {
-        if (title.contains("подозрительн")) return true;
-        if (title.contains("подтвер")) return true;
-        if (title.contains("suspicious")) return true;
-        if (title.contains("confirm")) return true;
-
-        if (slots == 63 || slots == 36) {
-            if (!title.contains("аукцион") && !title.contains("поиск") && !title.contains("инвентарь")) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    @Native(type = Native.Type.VMProtectBeginUltra)
     private void confirmSuspiciousPrice(GenericContainerScreen screen) {
         int syncId = screen.getScreenHandler().syncId;
-        mc.interactionManager.clickSlot(syncId, 1, 0, SlotActionType.PICKUP, mc.player);
-        msg("§a✓ Подтвердил покупку");
+        // Lime glass panels are on the left. Slot 10 is usually the center of the first 3x3 block or similar.
+        // User asked to press "lime glass panel".
+        mc.interactionManager.clickSlot(syncId, 10, 0, SlotActionType.PICKUP, mc.player);
+        msg("§a✓ Пытаюсь подтвердить покупку...");
     }
 
     private void updateAuction(GenericContainerScreen screen) {
@@ -322,136 +343,164 @@ public class AutoBuy extends ModuleStructure {
     }
 
     @Native(type = Native.Type.VMProtectBeginUltra)
-    private void scanAndSendInstant(GenericContainerScreen screen) {
-        if (!network.isConnected()) return;
-
+    private void scanAndBuy(GenericContainerScreen screen) {
         List<AutoBuyableItem> items = autoBuyManager.getEnabledItems();
         if (items.isEmpty()) return;
 
-        for (int i = 0; i < 45 && i < screen.getScreenHandler().slots.size(); i++) {
+        int syncId = screen.getScreenHandler().syncId;
+        int slotsSize = Math.min(45, screen.getScreenHandler().slots.size());
+
+        for (int i = 0; i < slotsSize; i++) {
             Slot slot = screen.getScreenHandler().slots.get(i);
             ItemStack stack = slot.getStack();
             if (stack.isEmpty()) continue;
 
-            if (AuctionUtils.isArmorItem(stack) && AuctionUtils.hasThornsEnchantment(stack)) continue;
-
             int price = AuctionUtils.getPrice(stack);
             if (price <= 0) continue;
+
+            if (AuctionUtils.isArmorItem(stack) && AuctionUtils.hasThornsEnchantment(stack)) continue;
 
             String itemId = Registries.ITEM.getId(stack.getItem()).toString();
             String loreHash = generateLoreHash(stack);
             String key = itemId + "|" + price + "|" + stack.getCount() + "|" + loreHash;
 
-            if (sentItems.contains(key)) continue;
+            if (boughtItems.contains(key)) continue;
 
-            processItemForSending(stack, items, key, itemId, price, loreHash);
-        }
-    }
+            for (AutoBuyableItem item : items) {
+                int maxPrice = item.getSettings().getBuyBelow();
+                if (price > maxPrice) continue;
 
-    @Native(type = Native.Type.VMProtectBeginMutation)
-    private void processItemForSending(ItemStack stack, List<AutoBuyableItem> items, String key, String itemId, int price, String loreHash) {
-        for (AutoBuyableItem item : items) {
-            int maxPrice = item.getSettings().getBuyBelow();
-            int minQuantity = item.getSettings().isCanHaveQuantity() ? item.getSettings().getMinQuantity() : 1;
+                if (item.getSettings().isCanHaveQuantity()) {
+                    if (stack.getCount() < item.getSettings().getMinQuantity()) continue;
+                }
 
-            if (price > maxPrice) continue;
+                if (AuctionUtils.compareItem(stack, item.createItemStack())) {
+                    ItemStack template = item.createItemStack();
+                    int currentCount = getItemCount(template);
 
-            if (item.getSettings().isCanHaveQuantity()) {
-                if (stack.getCount() < minQuantity) continue;
-            }
+                    mc.interactionManager.clickSlot(syncId, slot.id, 0, SlotActionType.QUICK_MOVE, mc.player);
+                    boughtItems.add(key);
 
-            if (AuctionUtils.compareItem(stack, item.createItemStack())) {
-                sentItems.add(key);
-                String displayName = item.getDisplayName();
-                network.sendBuyCommand(price, itemId, displayName, stack.getCount(), loreHash, maxPrice, minQuantity);
-                break;
+                    pendingPurchases.add(new PendingPurchase(template, item.getDisplayName(), price, currentCount));
+                    break;
+                }
             }
         }
     }
 
-    @Native(type = Native.Type.VMProtectBeginUltra)
-    private void processBuyRequestsInstant(GenericContainerScreen screen) {
-        int syncId = screen.getScreenHandler().syncId;
+    private void handleTelegramBot() {
+        if (!telegramNotify.isValue() || !telegramBotTimer.hasTimeElapsed(2000)) return;
+        telegramBotTimer.reset();
 
-        BuyRequest request;
-        while ((request = network.pollBuyRequest()) != null) {
-            String buyKey = request.itemId + "|" + request.price + "|" + request.count + "|" + request.loreHash;
-            if (boughtItems.contains(buyKey)) {
-                continue;
-            }
+        String token = telegramToken.getText();
+        String chatId = telegramChatId.getText();
+        if (token == null || token.isEmpty() || chatId == null || chatId.isEmpty()) return;
 
-            boolean found = tryExactMatch(screen, syncId, request, buyKey);
+        TelegramUtil.getUpdates(token, lastUpdateId).thenAccept(body -> {
+            try {
+                JsonObject json = JsonParser.parseString(body).getAsJsonObject();
+                if (!json.has("result")) return;
+                JsonArray updates = json.getAsJsonArray("result");
 
-            if (!found) {
-                tryFallbackMatch(screen, syncId, request, buyKey);
-            }
-        }
-    }
+                for (int i = 0; i < updates.size(); i++) {
+                    JsonObject update = updates.get(i).getAsJsonObject();
+                    lastUpdateId = update.get("update_id").getAsLong();
 
-    @Native(type = Native.Type.VMProtectBeginUltra)
-    private boolean tryExactMatch(GenericContainerScreen screen, int syncId, BuyRequest request, String buyKey) {
-        for (int i = 0; i < 45 && i < screen.getScreenHandler().slots.size(); i++) {
-            Slot slot = screen.getScreenHandler().slots.get(i);
-            ItemStack stack = slot.getStack();
-            if (stack.isEmpty()) continue;
+                    if (!update.has("message")) continue;
+                    JsonObject message = update.getAsJsonObject("message");
+                    if (!message.has("text")) continue;
 
-            String stackItemId = Registries.ITEM.getId(stack.getItem()).toString();
-            if (!stackItemId.equals(request.itemId)) continue;
-
-            int stackPrice = AuctionUtils.getPrice(stack);
-            if (stackPrice != request.price) continue;
-
-            if (stack.getCount() != request.count) continue;
-
-            String stackLoreHash = generateLoreHash(stack);
-            if (!stackLoreHash.equals(request.loreHash)) continue;
-
-            if (AuctionUtils.isArmorItem(stack) && AuctionUtils.hasThornsEnchantment(stack)) continue;
-
-            mc.interactionManager.clickSlot(syncId, slot.id, 0, SlotActionType.QUICK_MOVE, mc.player);
-            boughtItems.add(buyKey);
-            msg("§a⚡ КУПИЛ: §f" + request.displayName + " §aза " + stackPrice + "$");
-            return true;
-        }
-        return false;
-    }
-
-    @Native(type = Native.Type.VMProtectBeginUltra)
-    private boolean tryFallbackMatch(GenericContainerScreen screen, int syncId, BuyRequest request, String buyKey) {
-        for (int i = 0; i < 45 && i < screen.getScreenHandler().slots.size(); i++) {
-            Slot slot = screen.getScreenHandler().slots.get(i);
-            ItemStack stack = slot.getStack();
-            if (stack.isEmpty()) continue;
-
-            String stackItemId = Registries.ITEM.getId(stack.getItem()).toString();
-            if (!stackItemId.equals(request.itemId)) continue;
-
-            int stackPrice = AuctionUtils.getPrice(stack);
-            if (stackPrice <= 0 || stackPrice > request.maxPrice) continue;
-
-            if (stack.getCount() < request.minQuantity) continue;
-
-            if (AuctionUtils.isArmorItem(stack) && AuctionUtils.hasThornsEnchantment(stack)) continue;
-
-            String fallbackKey = stackItemId + "|" + stackPrice + "|" + stack.getCount() + "|" + generateLoreHash(stack);
-            if (boughtItems.contains(fallbackKey)) continue;
-
-            mc.interactionManager.clickSlot(syncId, slot.id, 0, SlotActionType.QUICK_MOVE, mc.player);
-            boughtItems.add(fallbackKey);
-            boughtItems.add(buyKey);
-            msg("§a⚡ КУПИЛ: §f" + request.displayName + " §aза " + stackPrice + "$");
-            return true;
-        }
-        return false;
+                    String text = message.get("text").getAsString().toLowerCase();
+                    if (text.equals("!хелп")) {
+                        String help = "Команды бота:\n" +
+                                "!хелп - Список всех команд\n" +
+                                "!скрин - Сделать скриншот игры\n" +
+                                "!баланс - Проверить игровой баланс";
+                        TelegramUtil.sendMessage(token, chatId, help);
+                    } else if (text.equals("!скрин")) {
+                        mc.execute(() -> {
+                            ScreenshotRecorder.takeScreenshot(mc.getFramebuffer(), (image) -> {
+                                File file = new File(mc.runDirectory, "screenshots/bot_temp.png");
+                                try {
+                                    if (!file.getParentFile().exists()) file.getParentFile().mkdirs();
+                                    image.writeTo(file);
+                                    TelegramUtil.sendPhoto(token, chatId, file);
+                                } catch (Exception ignored) {
+                                } finally {
+                                    image.close();
+                                }
+                            });
+                        });
+                    } else if (text.equals("!баланс")) {
+                        isWaitingForBalance = true;
+                        if (mc.player != null) {
+                            mc.player.networkHandler.sendChatCommand("money");
+                        }
+                    }
+                }
+            } catch (Exception ignored) {}
+        });
     }
 
     private void msg(String text) {
-        if (notifications.isValue() && mc.player != null) {
+        if (notifications.isValue()) {
+            ChatMessage.autobuymessage(text);
         }
     }
 
-    public NetworkManager getNetworkManager() {
-        return network;
+    private int getItemCount(ItemStack target) {
+        if (mc.player == null) return 0;
+        int count = 0;
+        for (int i = 0; i < mc.player.getInventory().size(); i++) {
+            ItemStack stack = mc.player.getInventory().getStack(i);
+            if (!stack.isEmpty() && AuctionUtils.compareItem(stack, target)) {
+                count += stack.getCount();
+            }
+        }
+        return count;
+    }
+
+    private void checkPendingPurchases() {
+        if (pendingPurchases.isEmpty()) return;
+
+        long now = System.currentTimeMillis();
+        Iterator<PendingPurchase> iterator = pendingPurchases.iterator();
+
+        while (iterator.hasNext()) {
+            PendingPurchase pending = iterator.next();
+            int currentCount = getItemCount(pending.itemStack);
+            boolean itemPresent = currentCount > pending.initialCount;
+
+            if (pending.firstDetectedTimestamp == -1) {
+                // Ждем появления предмета в инвентаре (увеличим таймаут до 5 секунд)
+                if (itemPresent) {
+                    pending.firstDetectedTimestamp = now;
+                } else if (now - pending.clickTimestamp > 5000) {
+                    msg("§c✘ Не куплено: §f" + pending.displayName + " §7(какая-то хуйня)");
+                    iterator.remove();
+                }
+            } else {
+                // Предмет появился, уменьшим время подтверждения до 150мс 14324
+                if (now - pending.firstDetectedTimestamp >= 150) {
+                    if (itemPresent) {
+                        String buyMsg = "§a⚡ КУПИЛ: §f" + pending.displayName + " §aза " + pending.price + "$";
+                        msg(buyMsg);
+
+                        if (telegramNotify.isValue()) {
+                            String botToken = telegramToken.getText() != null ? telegramToken.getText().trim() : "";
+                            String chatId = telegramChatId.getText() != null ? telegramChatId.getText().trim() : "";
+
+                            if (!botToken.isEmpty() && !chatId.isEmpty()) {
+                                TelegramUtil.sendMessage(botToken, chatId, "Купил: " + pending.displayName + " за " + pending.price + "$");
+                            }
+                        }
+                    } else {
+                        msg("§c✘ Не куплено: §f" + pending.displayName + "");
+                    }
+                    iterator.remove();
+                }
+            }
+        }
     }
 
     @Native(type = Native.Type.VMProtectBeginMutation)

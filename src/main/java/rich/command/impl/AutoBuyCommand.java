@@ -78,21 +78,6 @@ public class AutoBuyCommand extends Command {
                 logDirect("§7Кнопка: " + (buttonEnabled ? "§aВключена" : "§cВыключена"));
                 logDirect("§7Активных предметов: §b" + enabledItems + "§7/§b" + totalItems);
 
-                if (autoBuyModule != null && moduleActive) {
-                    int clients = autoBuyModule.getNetworkManager().getConnectedClientCount();
-                    int inAuction = autoBuyModule.getNetworkManager().getClientsInAuctionCount();
-                    boolean connected = autoBuyModule.getNetworkManager().isConnectedToServer();
-                    boolean isServer = autoBuyModule.getNetworkManager().isServerRunning();
-
-                    if (isServer) {
-                        logDirect("§7Режим: §bПокупающий (Сервер)");
-                        logDirect("§7Подключённых клиентов: §b" + clients);
-                        logDirect("§7В аукционе: §b" + inAuction);
-                    } else {
-                        logDirect("§7Режим: §bПроверяющий (Клиент)");
-                        logDirect("§7Подключение к серверу: " + (connected ? "§aДа" : "§cНет"));
-                    }
-                }
                 logDirectRaw(Text.literal(getLine()));
             }
             default -> {

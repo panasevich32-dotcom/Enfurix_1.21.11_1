@@ -79,9 +79,9 @@ public class ModuleStructure extends SettingRepository implements IMinecraft {
             if (hud != null && hud.isState() && notifications != null) {
                 if (hud.interfaceSettings.isSelected("Notifications")) {
                     if (state) {
-                        notifications.addNotification("Feature "  + name + " - enabled!", 2000);
+                        notifications.addList("Feature "  + name + " - enabled!", 2000);
                     } else {
-                        notifications.addNotification("Feature " + name + " - disabled!", 2000);
+                        notifications.addList("Feature " + name + " - disabled!", 2000);
                     }
                 }
             }

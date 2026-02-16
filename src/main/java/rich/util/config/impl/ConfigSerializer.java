@@ -182,9 +182,7 @@ public class ConfigSerializer {
     private void deserializeModule(ModuleStructure module, JsonObject moduleJson) {
         if (moduleJson.has("enabled")) {
             boolean enabled = moduleJson.get("enabled").getAsBoolean();
-            if (enabled) {
-                module.setState(true);
-            }
+            module.setState(enabled);
         }
         if (moduleJson.has("key")) {
             module.setKey(moduleJson.get("key").getAsInt());

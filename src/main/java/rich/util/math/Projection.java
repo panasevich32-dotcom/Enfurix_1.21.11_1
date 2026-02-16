@@ -38,12 +38,12 @@ public class Projection implements IMinecraft {
         double deltaZ = pos.z - camera.getCameraPos().z;
 
         Vector4f transformedCoordinates = new Vector4f((float) deltaX, (float) deltaY, (float) deltaZ, 1.0F);
-        transformedCoordinates.mul(Render3D.lastWorldSpaceMatrix);
+        Render3D.lastWorldSpaceMatrix.transform(transformedCoordinates);
 
         Matrix4f matrixProj = new Matrix4f(Render3D.lastProjMat);
         Matrix4f matrixModel = new Matrix4f(Render3D.lastModMat);
 
-        matrixProj.mul(matrixModel).project(transformedCoordinates.x(), transformedCoordinates.y(), transformedCoordinates.z(), viewport, target);
+        matrixProj.mul(matrixModel).transformProject(transformedCoordinates.x(), transformedCoordinates.y(), transformedCoordinates.z(), 1.0F, target);
 
         return new Vec3d(
                 target.x / mc.getWindow().getScaleFactor(),
